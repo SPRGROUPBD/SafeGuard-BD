@@ -92,4 +92,128 @@ class SafeGuardSecurityUnitTest {
         assertFalse(normal.shouldAlert)
         assertEquals(0, normal.riskScore)
     }
+
+    @Test
+    fun `sms sender blacklist spam feed and whitelist precedence work safely`() {
+        val analyzer = SmsPhishingAnalyzer(UrlPhishingScanner(seededEngine())).apply {
+            updateSenderRules(
+                blacklistedSenders = setOf("+88017 0000-0001"),
+                whitelistedSenders = setOf("bKash-Official", "+8801800000002"),
+                knownSpamSenders = setOf("SPAM999"),
+            )
+        }
+
+        val blacklisted = analyzer.analyze(
+            sender = "+8801700000001",
+            body = "Hello friend, how are you?",
+        )
+        assertEquals(DomainThreatEngine.ThreatClass.MALICIOUS, blacklisted.threatClass)
+        assertEquals("BLACKLIST", blacklisted.matchedSenderRule)
+        assertTrue(blacklisted.isSpam)
+        assertTrue(blacklisted.shouldAlert)
+
+        val spamFeed = analyzer.analyze(
+            sender = "spam999",
+            body = "Simple text from feed spammer.",
+        )
+        assertEquals(DomainThreatEngine.ThreatClass.MALICIOUS, spamFeed.threatClass)
+        assertEquals("SPAM_FEED", spamFeed.matchedSenderRule)
+        assertTrue(spamFeed.isSpam)
+
+        val whitelistedClean = analyzer.analyze(
+            sender = "bkash-official",
+            body = "Your monthly statement is ready.",
+        )
+        assertEquals(DomainThreatEngine.ThreatClass.SAFE, whitelistedClean.threatClass)
+        assertEquals("WHITELIST", whitelistedClean.matchedSenderRule)
+        assertFalse(whitelistedClean.shouldAlert)
+
+        // Confirmed phishing URL MUST override whitelist!
+        val whitelistedWithPhishing = analyzer.analyze(
+            sender = "+8801800000002",
+            body = "Urgent update required: http://bkash-kyc-verify.safeguard.invalid/otp",
+        )
+        assertEquals(DomainThreatEngine.ThreatClass.MALICIOUS, whitelistedWithPhishing.threatClass)
+        assertTrue(whitelistedWithPhishing.shouldAlert)
+        assertTrue(whitelistedWithPhishing.reasons.any { it.contains("overridden", ignoreCase = true) })
+    }
+
+    @Test
+    fun `sms analyzer flags spam promo lures like crypto betting telegram and parcel fee`() {
+        val analyzer = SmsPhishingAnalyzer(UrlPhishingScanner(seededEngine()))
+
+        val crypto = analyzer.analyze(
+            sender = "+8801611000000",
+            body = "Join our Telegram group to double your money with crypto profit! Claim bonus now: http://example.org/join",
+        )
+        assertTrue(crypto.isSpam)
+        assertTrue(crypto.shouldAlert)
+
+        val betting = analyzer.analyze(
+            sender = "+8801511000000",
+            body = "Play 1xbet casino and win jackpot bonus prize today!",
+        )
+        assertTrue(betting.isSpam)
+        assertTrue(betting.riskScore >= 35)
+
+        val parcel = analyzer.analyze(
+            sender = "+8801311000000",
+            body = "Your parcel held at airport. Pay customs fee immediately: http://example.net/pay",
+        )
+        assertTrue(parcel.isSpam)
+        assertTrue(parcel.shouldAlert)
+    }
+
+    @Test
+    fun `domain engine detects lookalike leetspeak and disposable free-host phishing`() {
+        val engine = seededEngine()
+
+        val leetBkash = engine.evaluate("bka5h-bonus.safeguard.invalid")
+        assertEquals(DomainThreatEngine.ThreatClass.SUSPICIOUS, leetBkash.threatClass)
+        assertEquals(DomainThreatEngine.RuleSource.HEURISTIC_PHISHING, leetBkash.source)
+        assertTrue(leetBkash.reason.contains("Lookalike", ignoreCase = true))
+
+        val leetNagad = engine.evaluate("n4gad-login.top")
+        assertEquals(DomainThreatEngine.ThreatClass.SUSPICIOUS, leetNagad.threatClass)
+        assertEquals(DomainThreatEngine.RuleSource.HEURISTIC_PHISHING, leetNagad.source)
+
+        val freeHost = engine.evaluate("bkash-verify.pages.dev")
+        assertEquals(DomainThreatEngine.ThreatClass.SUSPICIOUS, freeHost.threatClass)
+        assertTrue(freeHost.reason.contains("disposable", ignoreCase = true))
+
+        // Official domain stays SAFE
+        assertEquals(DomainThreatEngine.ThreatClass.SAFE, engine.evaluate("bkash.com").threatClass)
+    }
+
+    @Test
+    fun `oem compatibility helper detects major Bangladesh phone vendors`() {
+        assertEquals(
+            OemCompatibilityHelper.OemVendor.XIAOMI,
+            OemCompatibilityHelper.detectVendor(manufacturer = "Xiaomi", brand = "Redmi"),
+        )
+        assertEquals(
+            OemCompatibilityHelper.OemVendor.XIAOMI,
+            OemCompatibilityHelper.detectVendor(manufacturer = "Xiaomi", brand = "POCO"),
+        )
+        assertEquals(
+            OemCompatibilityHelper.OemVendor.OPPO,
+            OemCompatibilityHelper.detectVendor(manufacturer = "OPPO", brand = "OPPO"),
+        )
+        assertEquals(
+            OemCompatibilityHelper.OemVendor.VIVO,
+            OemCompatibilityHelper.detectVendor(manufacturer = "vivo", brand = "iQOO"),
+        )
+        assertEquals(
+            OemCompatibilityHelper.OemVendor.REALME,
+            OemCompatibilityHelper.detectVendor(manufacturer = "realme", brand = "realme"),
+        )
+        assertEquals(
+            OemCompatibilityHelper.OemVendor.SAMSUNG,
+            OemCompatibilityHelper.detectVendor(manufacturer = "samsung", brand = "samsung"),
+        )
+        assertEquals(
+            OemCompatibilityHelper.OemVendor.GENERIC,
+            OemCompatibilityHelper.detectVendor(manufacturer = "UnknownOEM", brand = "Other"),
+        )
+    }
 }

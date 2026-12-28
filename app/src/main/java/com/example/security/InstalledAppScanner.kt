@@ -11,17 +11,13 @@ import android.provider.Settings
 import java.util.Locale
 
 /**
- * Real-time & on-demand Installed App Scanner.
- *
- * Inspects non-system apps for:
- * - Embedded phishing/malicious URLs in AndroidManifest meta-data strings
- * - Brand/banking impersonation (fake bKash, Nagad, DBBL, Rocket, etc.)
- * - Sideloaded / unknown install source combined with sensitive permissions
- * - Hidden (no launcher icon) apps requesting SMS / Camera / Mic / Location
- * - High-risk permission clusters (SMS + Overlay + Install APKs)
- *
- * Android OS constraint: silent background uninstall is prohibited for standard apps;
- * [buildUninstallIntent] opens Android's official Uninstall confirmation dialog immediately.
+ * Enhanced Installed App Scanner inspecting:
+ * 1. AndroidManifest exported components (activities/receivers/services exposed without permission)
+ * 2. Sensitive permissions & trojan/dropper combinations (SMS + Overlay + Install APKs)
+ * 3. Installer source verification (Google Play / Samsung / trusted vs sideloaded/unknown)
+ * 4. Expanded BD & global brand impersonation checks (bKash, Nagad, DBBL, Rocket, Upay, WhatsApp, Telegram, Imo, etc.)
+ * 5. Embedded URLs inside manifest meta-data scanned via [UrlPhishingScanner]
+ * 6. Security flags: FLAG_DEBUGGABLE, FLAG_ALLOW_BACKUP, hidden launcher-less apps, old targetSdk (<28)
  */
 class InstalledAppScanner(
     private val context: Context,
@@ -38,8 +34,12 @@ class InstalledAppScanner(
         val packageName: String,
         val appLabel: String,
         val versionName: String,
+        val targetSdk: Int,
         val installerPackage: String?,
+        val installerDisplayName: String,
         val isSideloaded: Boolean,
+        val exportedComponentCount: Int,
+        val allowsBackup: Boolean,
         val threatClass: DomainThreatEngine.ThreatClass,
         val riskScore: Int,
         val flaggedUrls: List<String>,
@@ -54,7 +54,7 @@ class InstalledAppScanner(
     fun scanSinglePackage(packageName: String): AppScanReport? {
         val pm = context.packageManager
         val pkgInfo = runCatching {
-            val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_META_DATA
+            val flags = PACKAGE_SCAN_FLAGS
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
             } else {
@@ -87,25 +87,33 @@ class InstalledAppScanner(
         val pkg = pkgInfo.packageName
         val label = appInfo?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
         val version = pkgInfo.versionName ?: "1.0"
+        val targetSdk = appInfo?.targetSdkVersion ?: 0
         val installer = resolveInstallerPackage(pm, pkg)
         val isSideloaded = installer == null || installer !in TRUSTED_STORES
+        val installerName = formatInstallerName(installer)
+        val allowsBackup = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
+
+        // Count exported components from Manifest
+        val exportedCount =
+            (pkgInfo.activities?.count { it.exported } ?: 0) +
+                (pkgInfo.receivers?.count { it.exported } ?: 0) +
+                (pkgInfo.services?.count { it.exported } ?: 0)
 
         val findings = mutableListOf<AppFinding>()
         val flaggedUrls = mutableListOf<String>()
         var score = 0
 
-        // 1. Scan manifest meta-data values for phishing / malware URLs
+        // 1. Manifest meta-data URL scan
         val metaData = appInfo?.metaData
         if (metaData != null) {
             for (key in metaData.keySet()) {
                 val rawValue = runCatching { metaData.getString(key) }.getOrNull() ?: continue
-                val urls = urlScanner.extractUrlsFromText(rawValue)
-                for (url in urls) {
+                for (url in urlScanner.extractUrlsFromText(rawValue)) {
                     val scan = urlScanner.scan(url)
                     if (scan.threatClass == DomainThreatEngine.ThreatClass.MALICIOUS) {
                         flaggedUrls.add(url)
                         findings += AppFinding(
-                            title = "Phishing / Malware URL in App Metadata",
+                            title = "Phishing / Malware URL in Manifest",
                             detail = "${scan.normalizedDomain ?: url}: ${scan.summary}",
                             critical = true,
                         )
@@ -113,7 +121,7 @@ class InstalledAppScanner(
                     } else if (scan.threatClass == DomainThreatEngine.ThreatClass.SUSPICIOUS) {
                         flaggedUrls.add(url)
                         findings += AppFinding(
-                            title = "Suspicious URL in App Metadata",
+                            title = "Suspicious URL in Manifest",
                             detail = "${scan.normalizedDomain ?: url}: ${scan.summary}",
                             critical = false,
                         )
@@ -123,7 +131,7 @@ class InstalledAppScanner(
             }
         }
 
-        // 2. Check package name / label for brand impersonation from non-official packages
+        // 2. Brand Impersonation check (BD banking/MFS + global messaging)
         val labelLower = label.lowercase(Locale.ROOT)
         val pkgLower = pkg.lowercase(Locale.ROOT)
         for ((brandKeyword, officialPrefixes) in OFFICIAL_BRAND_PACKAGES) {
@@ -131,15 +139,15 @@ class InstalledAppScanner(
             val isOfficial = officialPrefixes.any { pkgLower.startsWith(it) }
             if (claimsBrand && !isOfficial && isSideloaded) {
                 findings += AppFinding(
-                    title = "Possible Brand Impersonation ($brandKeyword)",
-                    detail = "Sideloaded app mimics $brandKeyword using unofficial package '$pkg'.",
+                    title = "Brand Impersonation ($brandKeyword)",
+                    detail = "Unofficial sideloaded package '$pkg' mimics $brandKeyword.",
                     critical = true,
                 )
-                score += 60
+                score += 65
             }
         }
 
-        // 3. Check sensitive permission risk
+        // 3. Sensitive permission clusters
         val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
         val hasSms = perms.contains("android.permission.RECEIVE_SMS") || perms.contains("android.permission.READ_SMS")
         val hasOverlay = perms.contains("android.permission.SYSTEM_ALERT_WINDOW")
@@ -149,22 +157,22 @@ class InstalledAppScanner(
 
         if (isSideloaded && hasSms && (hasOverlay || hasInstallPackages)) {
             findings += AppFinding(
-                title = "Bank Trojan / Dropper Permission Pattern",
-                detail = "Sideloaded app requests SMS + overlay/APK-install privileges.",
+                title = "Bank Trojan / Dropper Permissions",
+                detail = "Sideloaded app combines SMS access with Overlay or APK install permission.",
                 critical = true,
             )
             score += 65
         } else if (isSideloaded && (hasSms || hasCallLog)) {
             findings += AppFinding(
-                title = "Sideloaded App Reads SMS / Calls",
-                detail = "Installed outside trusted stores with sensitive SMS or call log access.",
+                title = "Sideloaded SMS / Call Log Access",
+                detail = "Installed from $installerName with sensitive message or call-log permissions.",
                 critical = false,
             )
             score += 35
         } else if (isSideloaded && hasMicOrCam && hasOverlay) {
             findings += AppFinding(
-                title = "Suspicious Sideloaded Spy Permissions",
-                detail = "Requests microphone/camera alongside screen overlay.",
+                title = "Suspicious Spyware Permission Set",
+                detail = "Sideloaded app requests camera/microphone together with screen overlay.",
                 critical = false,
             )
             score += 30
@@ -175,28 +183,43 @@ class InstalledAppScanner(
         if (!hasLauncher && (hasSms || hasMicOrCam || hasCallLog)) {
             findings += AppFinding(
                 title = "Hidden App With Sensitive Access",
-                detail = "No home-screen launcher icon, yet requests SMS, call log, camera, or mic.",
+                detail = "No launcher icon on home screen, yet requests SMS, call log, camera, or mic.",
                 critical = true,
             )
             score += 45
         }
 
-        // 5. Debuggable release APK flag (rare in legitimate Play Store releases)
+        // 5. Manifest hardening checks
         val isDebuggable = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         if (isDebuggable && isSideloaded) {
             findings += AppFinding(
-                title = "Debuggable Sideloaded Build",
-                detail = "App allows external debugging inspection; verify developer trust.",
+                title = "Debuggable Release APK",
+                detail = "Sideloaded APK leaves debugging enabled.",
                 critical = false,
             )
             score += 15
         }
+        if (targetSdk in 1..27 && isSideloaded) {
+            findings += AppFinding(
+                title = "Outdated Target SDK ($targetSdk)",
+                detail = "Older target SDK bypasses modern Android cleartext/permission restrictions.",
+                critical = false,
+            )
+            score += 15
+        }
+        if (isSideloaded && exportedCount >= 8) {
+            findings += AppFinding(
+                title = "High Exported Surface ($exportedCount components)",
+                detail = "Many exported activities/receivers/services exposed in AndroidManifest.",
+                critical = false,
+            )
+            score += 10
+        }
 
-        // 6. Informational sideload note
         if (isSideloaded && findings.isEmpty()) {
             findings += AppFinding(
                 title = "Installed Outside Play Store",
-                detail = "Installer: ${installer ?: "Unknown / manual APK"}. No malicious indicators found.",
+                detail = "Installer: $installerName. No phishing or trojan signals detected.",
                 critical = false,
             )
         }
@@ -212,8 +235,12 @@ class InstalledAppScanner(
             packageName = pkg,
             appLabel = label,
             versionName = version,
+            targetSdk = targetSdk,
             installerPackage = installer,
+            installerDisplayName = installerName,
             isSideloaded = isSideloaded,
+            exportedComponentCount = exportedCount,
+            allowsBackup = allowsBackup,
             threatClass = threatClass,
             riskScore = clamped,
             flaggedUrls = flaggedUrls.distinct(),
@@ -232,7 +259,27 @@ class InstalledAppScanner(
         }.getOrNull()
     }
 
+    private fun formatInstallerName(installer: String?): String = when (installer) {
+        "com.android.vending" -> "Google Play Store"
+        "com.sec.android.app.samsungapps" -> "Galaxy Store"
+        "com.amazon.venezia" -> "Amazon Appstore"
+        "com.huawei.appmarket" -> "Huawei AppGallery"
+        "com.android.packageinstaller", "com.google.android.packageinstaller" -> "Manual APK Installer"
+        "com.android.chrome" -> "Browser Download (Chrome)"
+        "org.telegram.messenger" -> "Telegram APK Download"
+        "com.whatsapp" -> "WhatsApp APK Download"
+        null -> "Unknown / Sideloaded"
+        else -> installer
+    }
+
     companion object {
+        private const val PACKAGE_SCAN_FLAGS =
+            PackageManager.GET_PERMISSIONS or
+                PackageManager.GET_META_DATA or
+                PackageManager.GET_ACTIVITIES or
+                PackageManager.GET_RECEIVERS or
+                PackageManager.GET_SERVICES
+
         private val TRUSTED_STORES = setOf(
             "com.android.vending",
             "com.sec.android.app.samsungapps",
@@ -245,17 +292,21 @@ class InstalledAppScanner(
             "nagad" to listOf("com.konasl.nagad"),
             "dbbl" to listOf("com.dbbl."),
             "rocket" to listOf("com.dbbl.mbs"),
+            "upay" to listOf("com.ucb.upay"),
             "sonalibank" to listOf("com.sonali"),
+            "whatsapp" to listOf("com.whatsapp"),
+            "telegram" to listOf("org.telegram."),
+            "imo" to listOf("com.imo.android"),
+            "facebook" to listOf("com.facebook."),
         )
 
         fun getInstalledPackagesCompat(pm: PackageManager): List<PackageInfo> {
-            val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_META_DATA
             return runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
+                    pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(PACKAGE_SCAN_FLAGS.toLong()))
                 } else {
                     @Suppress("DEPRECATION")
-                    pm.getInstalledPackages(flags)
+                    pm.getInstalledPackages(PACKAGE_SCAN_FLAGS)
                 }
             }.getOrDefault(emptyList())
         }

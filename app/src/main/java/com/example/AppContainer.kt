@@ -12,7 +12,7 @@ import com.example.security.ThreatNotificationHelper
 import com.example.security.UrlPhishingScanner
 
 /**
- * Manual dependency container for SafeGuard BD (100% no-VPN on-device security suite).
+ * Manual dependency container for SafeGuard BD (no-VPN, Firebase-free pluggable feed).
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -28,10 +28,12 @@ class AppContainer(context: Context) {
     val securityRepository = SecurityRepository(
         threatDomainDao = database.threatDomainDao(),
         userDomainRuleDao = database.userDomainRuleDao(),
+        senderRuleDao = database.senderRuleDao(),
         alertDao = database.securityAlertDao(),
         metricsDao = database.securityMetricsDao(),
         preferencesDao = database.securityPreferencesDao(),
         threatEngine = threatEngine,
+        smsAnalyzer = smsAnalyzer,
     )
 
     init {

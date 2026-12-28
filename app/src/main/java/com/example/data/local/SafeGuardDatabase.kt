@@ -9,16 +9,18 @@ import androidx.room.RoomDatabase
     entities = [
         ThreatDomainEntity::class,
         UserDomainRuleEntity::class,
+        SenderRuleEntity::class,
         SecurityAlertEntity::class,
         SecurityMetricsEntity::class,
         SecurityPreferencesEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class SafeGuardDatabase : RoomDatabase() {
     abstract fun threatDomainDao(): ThreatDomainDao
     abstract fun userDomainRuleDao(): UserDomainRuleDao
+    abstract fun senderRuleDao(): SenderRuleDao
     abstract fun securityAlertDao(): SecurityAlertDao
     abstract fun securityMetricsDao(): SecurityMetricsDao
     abstract fun securityPreferencesDao(): SecurityPreferencesDao

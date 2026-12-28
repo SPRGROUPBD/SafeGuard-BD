@@ -7,10 +7,12 @@ import com.example.AppContainer
 import com.example.data.local.SecurityAlertEntity
 import com.example.data.local.SecurityMetricsEntity
 import com.example.data.local.SecurityPreferencesEntity
+import com.example.data.local.SenderRuleEntity
 import com.example.data.local.ThreatDomainEntity
 import com.example.data.local.UserDomainRuleEntity
+import com.example.security.FeedUpdateResult
+import com.example.security.HttpJsonThreatFeedProvider
 import com.example.security.InstalledAppScanner
-import com.example.security.SecurityRepository
 import com.example.security.SmsInboxScanner
 import com.example.security.SmsPhishingAnalyzer
 import com.example.security.SpywareDetector
@@ -81,6 +83,9 @@ class SafeGuardViewModel(
     private val _isScanningApps = MutableStateFlow(false)
     val isScanningApps: StateFlow<Boolean> = _isScanningApps.asStateFlow()
 
+    private val _isSyncingFeed = MutableStateFlow(false)
+    val isSyncingFeed: StateFlow<Boolean> = _isSyncingFeed.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -100,6 +105,9 @@ class SafeGuardViewModel(
     val userRules: StateFlow<List<UserDomainRuleEntity>> = container.securityRepository.userRulesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val senderRules: StateFlow<List<SenderRuleEntity>> = container.securityRepository.senderRulesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val threatDomains: StateFlow<List<ThreatDomainEntity>> = container.securityRepository.threatDomainsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -107,9 +115,8 @@ class SafeGuardViewModel(
         viewModelScope.launch {
             container.securityRepository.ensureSeededAndLoadRules()
             launch {
-                container.securityRepository.observeAndSyncEngine().collectLatest {}
+                container.securityRepository.observeAndSyncEngines().collectLatest {}
             }
-            // Automatically run a fast initial surveillance check on launch
             runSpywareAudit(silent = true)
         }
     }
@@ -129,6 +136,12 @@ class SafeGuardViewModel(
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    fun acceptSmsDisclosure() {
+        viewModelScope.launch {
+            container.securityRepository.updatePreferences { it.copy(smsDisclosureAccepted = true) }
+        }
     }
 
     // ---------- URL SCANNER ----------
@@ -173,9 +186,9 @@ class SafeGuardViewModel(
             container.securityRepository.recordSmsScanned(result.shouldAlert)
             if (result.shouldAlert) {
                 container.securityRepository.saveSmsThreat(result)
-                _statusMessage.value = "Phishing/scam alert recorded (${result.riskScore}/100)."
+                _statusMessage.value = "Alert recorded (${result.riskScore}/100)."
             } else {
-                _statusMessage.value = "No phishing links or scam signals found."
+                _statusMessage.value = "Message appears safe."
             }
         }
     }
@@ -207,11 +220,6 @@ class SafeGuardViewModel(
     fun toggleSmsAutoScan(enabled: Boolean) {
         viewModelScope.launch {
             container.securityRepository.updatePreferences { it.copy(smsAutoScanEnabled = enabled) }
-            _statusMessage.value = if (enabled) {
-                "Auto SMS phishing detection enabled."
-            } else {
-                "Auto SMS phishing detection paused."
-            }
         }
     }
 
@@ -228,9 +236,9 @@ class SafeGuardViewModel(
                 container.securityRepository.markSpyAuditCompleted(report.checkedAtMs)
                 if (!silent) {
                     _statusMessage.value = if (report.findings.isEmpty()) {
-                        "Surveillance check clear — no risky admin/reader services found."
+                        "Surveillance check clear."
                     } else {
-                        "Found ${report.findings.size} surveillance indicator(s) to review."
+                        "Found ${report.findings.size} indicator(s) to review."
                     }
                 }
             } finally {
@@ -280,13 +288,37 @@ class SafeGuardViewModel(
         }
     }
 
-    // ---------- RULES & ALERTS ----------
+    // ---------- CUSTOM HTTPS THREAT FEED (FIREBASE-FREE) ----------
+
+    fun syncFromCustomFeed(url: String) {
+        val trimmed = url.trim()
+        viewModelScope.launch {
+            _isSyncingFeed.value = true
+            try {
+                container.securityRepository.updatePreferences { it.copy(customThreatFeedUrl = trimmed) }
+                val provider = HttpJsonThreatFeedProvider(trimmed)
+                when (val result = container.securityRepository.updateFromThreatFeed(provider)) {
+                    is FeedUpdateResult.Success -> {
+                        _statusMessage.value =
+                            "Threat DB updated to v${result.payload.version} (${result.importedCount} entries)."
+                    }
+                    is FeedUpdateResult.Failure -> {
+                        _statusMessage.value = result.reason
+                    }
+                }
+            } finally {
+                _isSyncingFeed.value = false
+            }
+        }
+    }
+
+    // ---------- DOMAIN & SENDER RULES ----------
 
     fun addUserRule(domain: String, ruleType: String, note: String = "") {
         viewModelScope.launch {
             val result = container.securityRepository.addOrUpdateUserRule(domain, ruleType, note)
             result.onSuccess { normalized ->
-                _statusMessage.value = "Added $normalized to ${ruleType.lowercase()}."
+                _statusMessage.value = "Added $normalized to domain ${ruleType.lowercase()}."
             }.onFailure { err ->
                 _statusMessage.value = err.message ?: "Invalid domain."
             }
@@ -296,7 +328,25 @@ class SafeGuardViewModel(
     fun deleteUserRule(domain: String) {
         viewModelScope.launch {
             container.securityRepository.deleteUserRule(domain)
-            _statusMessage.value = "Removed rule for $domain."
+            _statusMessage.value = "Removed domain rule for $domain."
+        }
+    }
+
+    fun addSenderRule(sender: String, ruleType: String, note: String = "") {
+        viewModelScope.launch {
+            val result = container.securityRepository.addOrUpdateSenderRule(sender, ruleType, note)
+            result.onSuccess { normalized ->
+                _statusMessage.value = "Added sender $normalized to ${ruleType.lowercase()}."
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Invalid sender."
+            }
+        }
+    }
+
+    fun deleteSenderRule(sender: String) {
+        viewModelScope.launch {
+            container.securityRepository.deleteSenderRule(sender)
+            _statusMessage.value = "Removed sender rule for $sender."
         }
     }
 

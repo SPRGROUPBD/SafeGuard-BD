@@ -133,8 +133,12 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
     val appReports by viewModel.appReports.collectAsStateWithLifecycle()
     val isScanningApps by viewModel.isScanningApps.collectAsStateWithLifecycle()
     val userRules by viewModel.userRules.collectAsStateWithLifecycle()
+    val senderRules by viewModel.senderRules.collectAsStateWithLifecycle()
     val threatDomains by viewModel.threatDomains.collectAsStateWithLifecycle()
+    val isSyncingFeed by viewModel.isSyncingFeed.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    var showSmsDisclosureDialog by remember { mutableStateOf(false) }
 
     var smsPermissionGranted by remember {
         mutableStateOf(
@@ -229,6 +233,49 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
             dismissButton = {
                 TextButton(onClick = { viewModel.markAppThreatResolved(activeAppThreat.targetPackage) }) {
                     Text("Keep / Review Later")
+                }
+            },
+        )
+    }
+
+    // Google Play-compliant Prominent Disclosure shown BEFORE requesting SMS runtime permissions
+    if (showSmsDisclosureDialog) {
+        AlertDialog(
+            onDismissRequest = { showSmsDisclosureDialog = false },
+            icon = { Icon(Icons.Rounded.MarkEmailUnread, null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("SMS Security Disclosure") },
+            text = {
+                Text(
+                    "SafeGuard BD requests RECEIVE_SMS and READ_SMS solely to detect phishing links, APK drop lures, OTP/PIN scams, and spam senders on your device.\n\n" +
+                        "• All SMS inspection runs 100% locally on your phone.\n" +
+                        "• Normal/benign SMS messages are never saved or uploaded.\n" +
+                        "• Only flagged threat alerts are stored locally so you can review or block senders.\n\n" +
+                        "You can deny this permission and still use the URL scanner, Spyware check, and App scanner."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSmsDisclosureDialog = false
+                        viewModel.acceptSmsDisclosure()
+                        smsPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.RECEIVE_SMS,
+                                Manifest.permission.READ_SMS,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.testTag("sms_disclosure_agree_button"),
+                ) {
+                    Text("Agree & Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSmsDisclosureDialog = false },
+                    modifier = Modifier.testTag("sms_disclosure_cancel_button"),
+                ) {
+                    Text("Not Now")
                 }
             },
         )
@@ -374,18 +421,25 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                                 testBody = smsTestInput,
                                 testResult = smsTestResult,
                                 onRequestSmsPermission = {
-                                    smsPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.RECEIVE_SMS,
-                                            Manifest.permission.READ_SMS,
-                                        ),
-                                    )
+                                    if (!preferences.smsDisclosureAccepted) {
+                                        showSmsDisclosureDialog = true
+                                    } else {
+                                        smsPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.RECEIVE_SMS,
+                                                Manifest.permission.READ_SMS,
+                                            ),
+                                        )
+                                    }
                                 },
                                 onScanInboxClick = viewModel::scanSmsInbox,
                                 onToggleAutoScan = viewModel::toggleSmsAutoScan,
                                 onTestSenderChange = viewModel::updateSmsTestSender,
                                 onTestBodyChange = viewModel::updateSmsTestInput,
                                 onAnalyzeSampleSms = viewModel::analyzeSampleSms,
+                                onAddSenderRule = { sender, ruleType ->
+                                    viewModel.addSenderRule(sender, ruleType)
+                                },
                                 modifier = bodyModifier,
                             )
                             AppTab.SPY -> SpyCheckScreen(
@@ -409,11 +463,16 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                             )
                             AppTab.RULES -> DomainRulesScreen(
                                 userRules = userRules,
+                                senderRules = senderRules,
                                 threatDomains = threatDomains,
                                 alerts = alerts,
                                 preferences = preferences,
+                                isSyncingFeed = isSyncingFeed,
                                 onAddRule = viewModel::addUserRule,
                                 onDeleteRule = viewModel::deleteUserRule,
+                                onAddSenderRule = viewModel::addSenderRule,
+                                onDeleteSenderRule = viewModel::deleteSenderRule,
+                                onSyncFeed = viewModel::syncFromCustomFeed,
                                 onRetentionChange = viewModel::setRetentionDays,
                                 onClearAlerts = viewModel::clearAlerts,
                                 modifier = bodyModifier,

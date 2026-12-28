@@ -25,6 +25,21 @@ data class UserDomainRuleEntity(
 )
 
 /**
+ * SMS Sender Blacklist / Whitelist / Spam-Feed rule entry.
+ */
+@Entity(
+    tableName = "sender_rules",
+    indices = [Index(value = ["ruleType"])],
+)
+data class SenderRuleEntity(
+    @PrimaryKey val sender: String, // normalized phone number or lowercase sender ID
+    val ruleType: String,           // BLACKLIST, WHITELIST, SPAM_FEED
+    val note: String = "",
+    val source: String = "USER",    // USER, CLOUD_FEED
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+/**
  * Privacy-safe security alert log (stores ONLY flagged threats, NEVER benign SMS or safe browsing).
  */
 @Entity(
@@ -39,14 +54,11 @@ data class SecurityAlertEntity(
     val target: String,       // sender, packageName, or domain
     val detail: String,
     val riskScore: Int,
-    val targetPackage: String? = null, // enables one-tap Uninstall / App Info
+    val targetPackage: String? = null,
     val resolved: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis(),
 )
 
-/**
- * Real aggregated security telemetry (starts strictly at zero).
- */
 @Entity(tableName = "security_metrics")
 data class SecurityMetricsEntity(
     @PrimaryKey val id: Int = 1,
@@ -67,4 +79,6 @@ data class SecurityPreferencesEntity(
     val appAutoScanEnabled: Boolean = true,
     val autoOpenUninstallPrompt: Boolean = true,
     val historyRetentionDays: Int = 30,
+    val customThreatFeedUrl: String = "",
+    val smsDisclosureAccepted: Boolean = false,
 )

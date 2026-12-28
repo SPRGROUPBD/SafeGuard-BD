@@ -19,6 +19,9 @@ interface ThreatDomainDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(domains: List<ThreatDomainEntity>)
+
+    @Query("DELETE FROM threat_domains WHERE source = :source")
+    suspend fun deleteBySource(source: String)
 }
 
 @Dao
@@ -34,6 +37,27 @@ interface UserDomainRuleDao {
 
     @Query("DELETE FROM user_domain_rules WHERE domain = :domain")
     suspend fun deleteByDomain(domain: String)
+}
+
+@Dao
+interface SenderRuleDao {
+    @Query("SELECT * FROM sender_rules ORDER BY createdAtMs DESC")
+    fun observeAll(): Flow<List<SenderRuleEntity>>
+
+    @Query("SELECT * FROM sender_rules")
+    suspend fun getAll(): List<SenderRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(rule: SenderRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rules: List<SenderRuleEntity>)
+
+    @Query("DELETE FROM sender_rules WHERE sender = :sender")
+    suspend fun deleteBySender(sender: String)
+
+    @Query("DELETE FROM sender_rules WHERE source = :source")
+    suspend fun deleteBySource(source: String)
 }
 
 @Dao

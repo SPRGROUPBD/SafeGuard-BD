@@ -64,6 +64,7 @@ fun SmsGuardScreen(
     onTestSenderChange: (String) -> Unit,
     onTestBodyChange: (String) -> Unit,
     onAnalyzeSampleSms: (String?) -> Unit,
+    onAddSenderRule: (sender: String, ruleType: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val sec = SafeGuardTheme.securityColors
@@ -279,6 +280,20 @@ fun SmsGuardScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onAddSenderRule(testResult.sender, SecurityRepository.RULE_BLACKLIST) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text("Block Sender")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onAddSenderRule(testResult.sender, SecurityRepository.RULE_WHITELIST) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text("Trust Sender")
+                                    }
                                 }
                             }
                         }

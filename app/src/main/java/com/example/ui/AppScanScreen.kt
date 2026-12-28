@@ -247,9 +247,9 @@ fun AppScanScreen(
 
                         Text(
                             text = if (app.isSideloaded) {
-                                "Source: Sideloaded / ${app.installerPackage ?: "Unknown"}"
+                                "Source: Sideloaded (${app.installerDisplayName}) · SDK ${app.targetSdk} · ${app.exportedComponentCount} exported"
                             } else {
-                                "Source: Trusted Store (${app.installerPackage})"
+                                "Source: ${app.installerDisplayName} · SDK ${app.targetSdk} · ${app.exportedComponentCount} exported"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (app.isSideloaded) sec.suspicious else MaterialTheme.colorScheme.onSurfaceVariant,

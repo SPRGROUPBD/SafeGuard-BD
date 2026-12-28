@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,15 +15,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SecurityAlertEntity
 import com.example.data.local.SecurityPreferencesEntity
+import com.example.data.local.SenderRuleEntity
 import com.example.data.local.ThreatDomainEntity
 import com.example.data.local.UserDomainRuleEntity
 import com.example.security.DomainThreatEngine
@@ -52,7 +57,8 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SafeGuardTheme
 
 private enum class RulesTab(val label: String) {
-    CUSTOM("My Rules"),
+    DOMAINS("Domains"),
+    SENDERS("Senders"),
     THREAT_DB("Threat DB"),
     ALERTS("Alerts"),
 }
@@ -60,11 +66,16 @@ private enum class RulesTab(val label: String) {
 @Composable
 fun DomainRulesScreen(
     userRules: List<UserDomainRuleEntity>,
+    senderRules: List<SenderRuleEntity>,
     threatDomains: List<ThreatDomainEntity>,
     alerts: List<SecurityAlertEntity>,
     preferences: SecurityPreferencesEntity,
+    isSyncingFeed: Boolean,
     onAddRule: (domain: String, ruleType: String, note: String) -> Unit,
     onDeleteRule: (domain: String) -> Unit,
+    onAddSenderRule: (sender: String, ruleType: String, note: String) -> Unit,
+    onDeleteSenderRule: (sender: String) -> Unit,
+    onSyncFeed: (String) -> Unit,
     onRetentionChange: (Int) -> Unit,
     onClearAlerts: () -> Unit,
     modifier: Modifier = Modifier,
@@ -72,7 +83,12 @@ fun DomainRulesScreen(
     val sec = SafeGuardTheme.securityColors
     var domainInput by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf(SecurityRepository.RULE_BLACKLIST) }
-    var activeTab by remember { mutableStateOf(RulesTab.CUSTOM) }
+    var senderInput by remember { mutableStateOf("") }
+    var senderRuleType by remember { mutableStateOf(SecurityRepository.RULE_BLACKLIST) }
+    var feedUrlInput by remember(preferences.customThreatFeedUrl) {
+        mutableStateOf(preferences.customThreatFeedUrl)
+    }
+    var activeTab by remember { mutableStateOf(RulesTab.DOMAINS) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -93,7 +109,7 @@ fun DomainRulesScreen(
                 ) {
                     Icon(Icons.Rounded.Shield, null, tint = sec.unknown, modifier = Modifier.size(20.dp))
                     Text(
-                        text = "Precedence: Confirmed Threat DB (always flagged; cannot be bypassed by allowlist) → User Blacklist → User Whitelist → Heuristics → Unknown.",
+                        text = "Precedence: Confirmed Threat DB (always flagged; cannot be bypassed by allowlist) → Blacklist → Whitelist → Heuristics → Unknown.",
                         style = MaterialTheme.typography.bodySmall,
                         color = sec.onUnknownContainer,
                     )
@@ -102,10 +118,16 @@ fun DomainRulesScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 RulesTab.entries.forEach { tab ->
                     val count = when (tab) {
-                        RulesTab.CUSTOM -> userRules.size
+                        RulesTab.DOMAINS -> userRules.size
+                        RulesTab.SENDERS -> senderRules.size
                         RulesTab.THREAT_DB -> threatDomains.size
                         RulesTab.ALERTS -> alerts.size
                     }
@@ -120,7 +142,7 @@ fun DomainRulesScreen(
         }
 
         when (activeTab) {
-            RulesTab.CUSTOM -> {
+            RulesTab.DOMAINS -> {
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -161,7 +183,7 @@ fun DomainRulesScreen(
                             Button(
                                 onClick = {
                                     if (domainInput.isNotBlank()) {
-                                        onAddRule(domainInput, selectedType, "Custom rule")
+                                        onAddRule(domainInput, selectedType, "Custom domain rule")
                                         domainInput = ""
                                     }
                                 },
@@ -180,7 +202,7 @@ fun DomainRulesScreen(
                 if (userRules.isEmpty()) {
                     item {
                         Text(
-                            text = "No custom blacklist or whitelist rules yet.",
+                            text = "No custom domain blacklist or whitelist rules yet.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp),
@@ -229,7 +251,171 @@ fun DomainRulesScreen(
                 }
             }
 
+            RulesTab.SENDERS -> {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("SMS Sender Blacklist / Whitelist", style = MaterialTheme.typography.titleSmall)
+                            OutlinedTextField(
+                                value = senderInput,
+                                onValueChange = { senderInput = it },
+                                placeholder = { Text("+8801700000000 or SenderID") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("add_sender_input"),
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = senderRuleType == SecurityRepository.RULE_BLACKLIST,
+                                    onClick = { senderRuleType = SecurityRepository.RULE_BLACKLIST },
+                                    label = { Text("Block Sender") },
+                                    leadingIcon = { Icon(Icons.Rounded.Block, null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                )
+                                FilterChip(
+                                    selected = senderRuleType == SecurityRepository.RULE_WHITELIST,
+                                    onClick = { senderRuleType = SecurityRepository.RULE_WHITELIST },
+                                    label = { Text("Trust Sender") },
+                                    leadingIcon = { Icon(Icons.Rounded.PlaylistAddCheck, null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    if (senderInput.isNotBlank()) {
+                                        onAddSenderRule(senderInput, senderRuleType, "User sender rule")
+                                        senderInput = ""
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("add_sender_submit"),
+                            ) {
+                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save Sender Rule")
+                            }
+                        }
+                    }
+                }
+                if (senderRules.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No SMS sender blacklist or whitelist rules yet. Phishing links still alert even if a sender is whitelisted.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else {
+                    items(senderRules, key = { it.sender }) { rule ->
+                        val isBlock = rule.ruleType != SecurityRepository.RULE_WHITELIST
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = if (isBlock) Icons.Rounded.Block else Icons.Rounded.PlaylistAddCheck,
+                                    contentDescription = null,
+                                    tint = if (isBlock) sec.malicious else sec.safe,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rule.sender,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "${rule.ruleType} · ${rule.source}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteSenderRule(rule.sender) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = stringResource(R.string.action_delete))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             RulesTab.THREAT_DB -> {
+                // Pluggable Firebase-free HTTPS JSON feed updater
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Custom Cloud Threat Feed (No Firebase Required)",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = "Connect any HTTPS JSON threat database (GitHub raw, Cloudflare Workers, REST API, or S3) to update domains & spam senders anytime.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedTextField(
+                                value = feedUrlInput,
+                                onValueChange = { feedUrlInput = it },
+                                placeholder = { Text("https://example.com/safeguard-threat-feed.json") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("custom_feed_url_input"),
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            Button(
+                                onClick = { onSyncFeed(feedUrlInput) },
+                                enabled = !isSyncingFeed,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sync_custom_feed_button"),
+                            ) {
+                                if (isSyncingFeed) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.CloudSync, null, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sync HTTPS JSON Feed")
+                            }
+                        }
+                    }
+                }
                 items(threatDomains, key = { it.domain }) { item ->
                     val tc = when (item.category) {
                         SecurityRepository.CATEGORY_MALICIOUS,
@@ -258,7 +444,7 @@ fun DomainRulesScreen(
                                 ThreatClassBadge(tc)
                             }
                             Text(
-                                text = "${item.category} · ${item.note}",
+                                text = "${item.category} · ${item.source} · ${item.note}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

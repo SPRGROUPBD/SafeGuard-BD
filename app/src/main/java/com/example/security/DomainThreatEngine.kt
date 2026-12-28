@@ -7,11 +7,10 @@ import java.util.Locale
  * Pure Kotlin domain normalization and threat classification engine (zero VPN dependency).
  *
  * Precedence (highest -> lowest):
- * 1. Confirmed Global Threat DB (malicious/phishing) -> always BLOCK / MALICIOUS.
- *    Cannot be silently bypassed by ordinary allowlist entries.
- * 2. User Custom Blacklist -> MALICIOUS (blocked).
- * 3. User Custom Whitelist -> SAFE (allowed only when not a confirmed global threat).
- * 4. Suspicious DB / BD Banking & Phishing Heuristics -> SUSPICIOUS.
+ * 1. Confirmed Global Threat DB (malicious/phishing) -> ALWAYS MALICIOUS (cannot be bypassed by allowlist).
+ * 2. User Custom Blacklist -> MALICIOUS.
+ * 3. User Custom Whitelist -> SAFE (only when not a confirmed global threat).
+ * 4. Suspicious DB / Lookalike, Homoglyph & BD Brand Phishing Heuristics -> SUSPICIOUS.
  * 5. Verified Safe DB -> SAFE.
  * 6. Unknown -> UNKNOWN (never auto-classified as malicious).
  */
@@ -64,8 +63,8 @@ class DomainThreatEngine {
         phishingDomains: Set<String>,
         suspiciousDomains: Set<String> = emptySet(),
         safeDomains: Set<String> = emptySet(),
-        userBlacklist: Set<String> = emptySet(),
-        userWhitelist: Set<String> = emptySet(),
+        userBlacklist: Set<String>,
+        userWhitelist: Set<String>,
     ) {
         snapshot = RuleSnapshot(
             maliciousDomains = maliciousDomains.mapNotNull(::normalizeDomain).toSet(),
@@ -138,7 +137,7 @@ class DomainThreatEngine {
             )
         }
 
-        // 4. Suspicious database or heuristic checks
+        // 4. Suspicious database or upgraded heuristics
         if (matchesExactOrParent(normalized, current.suspiciousDomains)) {
             return Decision(
                 domain = normalized,
@@ -192,27 +191,50 @@ class DomainThreatEngine {
         if (domain.contains("xn--")) {
             return "Punycode/homoglyph domain detected (possible brand spoofing)."
         }
+        if (OFFICIAL_SAFE_SUFFIXES.any { domain == it || domain.endsWith(".$it") }) {
+            return null
+        }
+
         val labels = domain.split('.')
         val tld = labels.lastOrNull().orEmpty()
+        val hostPart = labels.dropLast(1).joinToString(".")
+        val deLeeted = hostPart
+            .replace('0', 'o')
+            .replace('1', 'l')
+            .replace('3', 'e')
+            .replace('4', 'a')
+            .replace('5', 's')
+            .replace('7', 't')
+
         if (labels.size >= 5) {
             return "Excessive subdomain nesting (${labels.size} levels)."
         }
         if (domain.count { it == '-' } >= 4) {
             return "Multiple hyphens typical of phishing URLs."
         }
-        if (OFFICIAL_SAFE_SUFFIXES.any { domain == it || domain.endsWith(".$it") }) {
-            return null
-        }
         if (URL_SHORTENERS.contains(domain)) {
             return "URL shortener hides the real destination domain."
         }
-        val hasBrand = BD_BRAND_KEYWORDS.any { domain.contains(it) }
-        val hasLure = LURE_KEYWORDS.any { domain.contains(it) }
-        if (hasBrand && hasLure) {
-            return "Possible Bangladesh banking/MFS impersonation phishing domain."
+        if (SUSPICIOUS_FREE_HOSTS.any { domain.endsWith(".$it") }) {
+            val hasLure = LURE_KEYWORDS.any { hostPart.contains(it) }
+            val hasBrand = BD_BRAND_KEYWORDS.any { deLeeted.contains(it) }
+            if (hasLure || hasBrand) {
+                return "Brand or credential lure hosted on disposable subdomain service."
+            }
         }
-        if (hasBrand && tld in HIGH_ABUSE_TLDS) {
-            return "Financial brand keyword on high-risk TLD .$tld."
+
+        val hasExactBrand = BD_BRAND_KEYWORDS.any { hostPart.contains(it) }
+        val hasLookalikeBrand = !hasExactBrand && BD_BRAND_KEYWORDS.any { deLeeted.contains(it) }
+        val hasLure = LURE_KEYWORDS.any { hostPart.contains(it) }
+
+        if (hasLookalikeBrand) {
+            return "Lookalike character substitution detected mimicking a trusted brand."
+        }
+        if (hasExactBrand && hasLure) {
+            return "Possible Bangladesh banking, utility, or courier impersonation domain."
+        }
+        if (hasExactBrand && tld in HIGH_ABUSE_TLDS) {
+            return "Trusted brand keyword paired with high-risk TLD .$tld."
         }
         if (tld in HIGH_ABUSE_TLDS && hasLure) {
             return "Credential lure keyword paired with high-risk TLD .$tld."
@@ -230,27 +252,40 @@ class DomainThreatEngine {
             "dutchbanglabank.com",
             "sonalibank.com.bd",
             "bracbank.com",
+            "islamibankbd.com",
             "sslcommerz.com",
+            "pathao.com",
+            "desco.org.bd",
             "gov.bd",
             "google.com",
+            "facebook.com",
+            "whatsapp.com",
         )
 
         private val BD_BRAND_KEYWORDS = listOf(
             "bkash", "nagad", "dbbl", "dutchbangla", "rocket", "upay",
-            "sonalibank", "bracbank", "islamibank", "sslcommerz", "pathao",
+            "sonalibank", "bracbank", "islamibank", "sslcommerz",
+            "pathao", "sundarban", "redx", "desco", "wasa", "dpdc", "nidw", "bdpolice",
         )
 
         private val LURE_KEYWORDS = listOf(
             "login", "signin", "verify", "update", "secure", "kyc", "otp",
-            "pin", "bonus", "claim", "reward", "lottery", "suspend", "blocked", "gift",
+            "pin", "bonus", "claim", "reward", "lottery", "suspend", "blocked",
+            "gift", "parcel", "refund", "fine", "duebill", "unlock", "cashback",
         )
 
         private val HIGH_ABUSE_TLDS = setOf(
-            "zip", "mov", "top", "xyz", "click", "gq", "tk", "ml", "cf", "ga", "buzz", "monster",
+            "zip", "mov", "top", "xyz", "click", "gq", "tk", "ml", "cf", "ga",
+            "buzz", "monster", "rest", "sbs", "cfd", "icu",
         )
 
         private val URL_SHORTENERS = setOf(
-            "bit.ly", "tinyurl.com", "t.co", "rb.gy", "cutt.ly", "is.gd", "shorturl.at",
+            "bit.ly", "tinyurl.com", "t.co", "rb.gy", "cutt.ly", "is.gd",
+            "shorturl.at", "t.me", "wa.me", "rebrand.ly", "tiny.cc",
+        )
+
+        private val SUSPICIOUS_FREE_HOSTS = setOf(
+            "pages.dev", "vercel.app", "netlify.app", "web.app", "blogspot.com", "duckdns.org",
         )
 
         fun normalizeDomain(input: String): String? {
