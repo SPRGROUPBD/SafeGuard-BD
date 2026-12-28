@@ -54,6 +54,80 @@ class AuditEnginesUnitTest {
     }
 
     @Test
+    fun `source code analyzer catches sql injection xss and insecure crypto across multiple languages`() {
+        val analyzer = SourceCodeAnalyzer()
+
+        val csharpSqli = analyzer.analyzeCode(
+            code = "var cmd = new SqlCommand(\$\"SELECT * FROM users WHERE email = '{email}'\", conn);",
+            fileName = "Repo.cs",
+            language = SourceLanguage.CSHARP,
+        )
+        assertTrue(csharpSqli.findings.any { it.ruleId == "SAST_SQLI" && it.cweId == "CWE-89" })
+
+        val jsTemplateSqli = analyzer.analyzeCode(
+            code = "db.query(`DELETE FROM sessions WHERE id = \${sessionId}`);",
+            fileName = "sessions.ts",
+            language = SourceLanguage.TYPESCRIPT,
+        )
+        assertTrue(jsTemplateSqli.findings.any { it.ruleId == "SAST_SQLI" })
+
+        val ktRawQuery = analyzer.analyzeCode(
+            code = "db.rawQuery(\"SELECT * FROM notes WHERE title = '\" + title + \"'\", null)",
+            fileName = "NotesDao.kt",
+            language = SourceLanguage.KOTLIN,
+        )
+        assertTrue(ktRawQuery.findings.any { it.ruleId == "SAST_SQLI_API_SINK" })
+
+        val phpSqliAndXss = analyzer.analyzeCode(
+            code = "<?php\nmysqli_query(\$conn, \"SELECT * FROM items WHERE id = \$id\");\n<?= \$_GET['q'] ?>\n?>",
+            fileName = "search.php",
+            language = SourceLanguage.PHP,
+        )
+        assertTrue(phpSqliAndXss.findings.any { it.ruleId == "SAST_SQLI_API_SINK" })
+        assertTrue(phpSqliAndXss.findings.any { it.ruleId == "SAST_XSS_PHP" })
+
+        val expressXss = analyzer.analyzeCode(
+            code = "res.send('<div>' + req.query.name + '</div>');\nconst html = '<a href=\"javascript:void(0)\">x</a>';",
+            fileName = "server.js",
+            language = SourceLanguage.JAVASCRIPT,
+        )
+        assertTrue(expressXss.findings.any { it.ruleId == "SAST_XSS_SERVER_RESPONSE" })
+        assertTrue(expressXss.findings.any { it.ruleId == "SAST_XSS_INLINE_HANDLER" })
+
+        val vueAndCsharpXss = analyzer.analyzeCode(
+            code = "<div v-html=\"userBio\"></div>",
+            fileName = "Profile.html",
+            language = SourceLanguage.HTML,
+        )
+        assertTrue(vueAndCsharpXss.findings.any { it.ruleId == "SAST_XSS_DOM" })
+
+        val javaWeakCrypto = analyzer.analyzeCode(
+            code = """
+                Cipher c = Cipher.getInstance("RC4");
+                IvParameterSpec iv = new IvParameterSpec("1234567890123456".getBytes());
+                int otp = new java.util.Random().nextInt(999999);
+            """.trimIndent(),
+            fileName = "Crypto.java",
+            language = SourceLanguage.JAVA,
+        )
+        val cryptoRules = javaWeakCrypto.findings.map { it.ruleId }.toSet()
+        assertTrue(cryptoRules.contains("SAST_WEAK_CRYPTO"))
+        assertTrue(cryptoRules.contains("SAST_STATIC_IV_KEY"))
+        assertTrue(cryptoRules.contains("SAST_INSECURE_RANDOM"))
+
+        val nodeInsecureTls = analyzer.analyzeCode(
+            code = "const agent = new https.Agent({ rejectUnauthorized: false });",
+            fileName = "client.js",
+            language = SourceLanguage.JAVASCRIPT,
+        )
+        assertTrue(nodeInsecureTls.findings.any { it.ruleId == "SAST_INSECURE_TLS" })
+
+        val safeSample = SourceCodeAnalyzer.QUICK_SAMPLES.first { it.id == "safe" }
+        val safeResult = analyzer.analyzeCode(safeSample.code, safeSample.fileName, safeSample.language)
+        assertTrue(safeResult.findings.none { it.severity == AuditSeverity.CRITICAL || it.severity == AuditSeverity.HIGH })
+    }
+
+    @Test
     fun `firebase rules analyzer flags public firestore rtdb and storage rules`() {
         val analyzer = FirebaseRulesAnalyzer()
 

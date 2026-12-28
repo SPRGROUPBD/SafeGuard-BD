@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audit.AuditScanType
+import com.example.audit.SourceCodeAnalyzer
 import com.example.audit.SourceLanguage
 import com.example.data.local.ScanSessionEntity
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -241,6 +243,37 @@ fun AuditHubScreen(
                                         onClick = { auditViewModel.sourceLanguage.value = lang },
                                         label = { Text(lang.displayName, maxLines = 1) },
                                         modifier = Modifier.heightIn(min = 48.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (isBn) "নমুনা:" else "Samples:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                SourceCodeAnalyzer.QUICK_SAMPLES.forEach { sample ->
+                                    AssistChip(
+                                        onClick = {
+                                            auditViewModel.sourceLanguage.value = sample.language
+                                            auditViewModel.sourceFileName.value = sample.fileName
+                                            auditViewModel.sourceCodeInput.value = sample.code
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isBn) sample.labelBn else sample.labelEn,
+                                                maxLines = 1,
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("source_sample_${sample.id}"),
                                     )
                                 }
                             }
