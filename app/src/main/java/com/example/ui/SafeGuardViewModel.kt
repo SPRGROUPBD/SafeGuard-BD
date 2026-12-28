@@ -36,17 +36,19 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class AppTab(val label: String) {
-    PROTECT("Protect"),
-    SMS("SMS"),
-    SPY("Spy Check"),
-    APPS("Apps"),
-    RULES("Rules"),
+enum class AppTab(val label: String, val labelBn: String) {
+    PROTECT("Protect", "সুরক্ষা"),
+    AUDIT("Audit", "অডিট"),
+    SMS("SMS", "SMS"),
+    SPY("Spy Check", "স্পাই চেক"),
+    APPS("Apps", "অ্যাপস"),
 }
 
 sealed class SecondaryScreen {
     data object None : SecondaryScreen()
     data object SecurityPrivacy : SecondaryScreen()
+    data object Rules : SecondaryScreen()
+    data object Settings : SecondaryScreen()
 }
 
 class SafeGuardViewModel(
@@ -166,8 +168,28 @@ class SafeGuardViewModel(
         _secondaryScreen.value = SecondaryScreen.SecurityPrivacy
     }
 
+    fun openRules() {
+        _secondaryScreen.value = SecondaryScreen.Rules
+    }
+
+    fun openSettings() {
+        _secondaryScreen.value = SecondaryScreen.Settings
+    }
+
     fun closeSecondaryScreen() {
         _secondaryScreen.value = SecondaryScreen.None
+    }
+
+    fun setAppLanguage(lang: String) {
+        viewModelScope.launch {
+            container.securityRepository.updatePreferences { it.copy(appLanguage = lang) }
+        }
+    }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch {
+            container.securityRepository.updatePreferences { it.copy(themeMode = mode) }
+        }
     }
 
     fun clearStatusMessage() {

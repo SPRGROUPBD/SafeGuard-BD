@@ -55,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.ScanSessionEntity
 import com.example.data.local.SecurityAlertEntity
 import com.example.data.local.SecurityMetricsEntity
 import com.example.security.DomainThreatEngine
@@ -71,8 +72,11 @@ fun ProtectDashboardScreen(
     urlInput: String,
     urlResult: UrlPhishingScanner.ScanResult?,
     smsPermissionGranted: Boolean,
+    recentAuditScans: List<ScanSessionEntity> = emptyList(),
+    isBn: Boolean = false,
     onUrlInputChange: (String) -> Unit,
     onScanUrlClick: (String?) -> Unit,
+    onGoToAudit: () -> Unit = {},
     onGoToSms: () -> Unit,
     onGoToSpyCheck: () -> Unit,
     onGoToAppScan: () -> Unit,
@@ -207,6 +211,109 @@ fun ProtectDashboardScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Spy Check")
                         }
+                    }
+                }
+            }
+        }
+
+        // SPR IT ZONE — Executive Vulnerability Dashboard
+        item {
+            val totalScans = recentAuditScans.size
+            val totalVulns = recentAuditScans.sumOf { it.totalFindings }
+            val criticalVulns = recentAuditScans.sumOf { it.criticalCount }
+            val highVulns = recentAuditScans.sumOf { it.highCount }
+            val medVulns = recentAuditScans.sumOf { it.mediumCount }
+            val avgScore = if (recentAuditScans.isNotEmpty()) {
+                recentAuditScans.map { it.securityScore }.average().toInt()
+            } else {
+                null
+            }
+            val scoreColor = when {
+                avgScore == null -> sec.unknown
+                avgScore >= 80 -> sec.safe
+                avgScore >= 55 -> sec.suspicious
+                else -> sec.malicious
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("executive_audit_card"),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isBn) "AI সিকিউরিটি এজেন্ট ড্যাশবোর্ড" else "AI Security Agent Overview",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "SPR IT ZONE · APK · Code · Web/API · Firebase",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = scoreColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, scoreColor.copy(alpha = 0.4f)),
+                        ) {
+                            Text(
+                                text = if (avgScore != null) "$avgScore/100" else "—",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = scoreColor,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CompactKpi(label = if (isBn) "স্ক্যান" else "Scans", value = totalScans.toString(), color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                        CompactKpi(label = if (isBn) "ঝুঁকি" else "Vulns", value = totalVulns.toString(), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        CompactKpi(label = if (isBn) "গুরুতর" else "Critical", value = criticalVulns.toString(), color = sec.malicious, modifier = Modifier.weight(1f))
+                        CompactKpi(label = if (isBn) "উচ্চ" else "High", value = highVulns.toString(), color = Color(0xFFF97316), modifier = Modifier.weight(1f))
+                    }
+
+                    if (totalVulns > 0) {
+                        val safeTotal = totalVulns.coerceAtLeast(1).toFloat()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            if (criticalVulns > 0) Box(Modifier.weight(criticalVulns / safeTotal).height(8.dp).background(sec.malicious))
+                            if (highVulns > 0) Box(Modifier.weight(highVulns / safeTotal).height(8.dp).background(Color(0xFFF97316)))
+                            if (medVulns > 0) Box(Modifier.weight(medVulns / safeTotal).height(8.dp).background(sec.suspicious))
+                            val rem = (totalVulns - criticalVulns - highVulns - medVulns).coerceAtLeast(0)
+                            if (rem > 0) Box(Modifier.weight(rem / safeTotal).height(8.dp).background(sec.unknown))
+                        }
+                    }
+
+                    Button(
+                        onClick = onGoToAudit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_universal_audit_button"),
+                    ) {
+                        Icon(Icons.Rounded.Shield, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isBn) "ইউনিভার্সাল অডিট ও রিপোর্ট খুলুন" else "Open Universal Security Audit")
                     }
                 }
             }
@@ -462,6 +569,39 @@ fun ProtectDashboardScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactKpi(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = color,
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
     }
 }

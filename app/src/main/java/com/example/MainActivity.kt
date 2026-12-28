@@ -22,18 +22,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.MarkEmailUnread
-import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Rule
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -73,8 +78,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.security.InstalledAppScanner
 import com.example.security.SpywareDetector
 import com.example.security.ThreatNotificationHelper
+import com.example.ui.AgentSettingsScreen
 import com.example.ui.AppScanScreen
 import com.example.ui.AppTab
+import com.example.ui.AuditHubScreen
+import com.example.ui.AuditReportScreen
+import com.example.ui.AuditViewModel
 import com.example.ui.DomainRulesScreen
 import com.example.ui.InstantWarningBanner
 import com.example.ui.ProtectDashboardScreen
@@ -93,17 +102,28 @@ class MainActivity : ComponentActivity() {
         val appContainer = (application as SafeGuardApp).container
 
         setContent {
-            SafeGuardBDTheme {
-                val vm: SafeGuardViewModel = viewModel(
-                    factory = SafeGuardViewModel.Factory(appContainer),
-                )
+            val vm: SafeGuardViewModel = viewModel(
+                factory = SafeGuardViewModel.Factory(appContainer),
+            )
+            val auditVm: AuditViewModel = viewModel(
+                factory = AuditViewModel.Factory(appContainer),
+            )
+            val prefs by vm.preferences.collectAsStateWithLifecycle()
+            val darkTheme = when (prefs.themeMode) {
+                "LIGHT" -> false
+                "DARK" -> true
+                else -> isSystemInDarkTheme()
+            }
+
+            SafeGuardBDTheme(darkTheme = darkTheme) {
                 LaunchedEffect(intent?.getStringExtra(ThreatNotificationHelper.EXTRA_OPEN_TAB)) {
                     when (intent?.getStringExtra(ThreatNotificationHelper.EXTRA_OPEN_TAB)) {
                         "SMS" -> vm.selectTab(AppTab.SMS)
                         "APPS" -> vm.selectTab(AppTab.APPS)
+                        "AUDIT" -> vm.selectTab(AppTab.AUDIT)
                     }
                 }
-                SafeGuardRoot(viewModel = vm)
+                SafeGuardRoot(viewModel = vm, auditViewModel = auditVm)
             }
         }
     }
@@ -111,7 +131,10 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
+private fun SafeGuardRoot(
+    viewModel: SafeGuardViewModel,
+    auditViewModel: AuditViewModel,
+) {
     val context = LocalContext.current
     val sec = SafeGuardTheme.securityColors
     val snackbarHostState = remember { SnackbarHostState() }
@@ -120,6 +143,7 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
     val secondaryScreen by viewModel.secondaryScreen.collectAsStateWithLifecycle()
     val metrics by viewModel.metrics.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val isBn = preferences.appLanguage == "BN"
     val alerts by viewModel.alerts.collectAsStateWithLifecycle()
     val unresolvedAppThreat by viewModel.latestUnresolvedAppThreat.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
@@ -142,6 +166,19 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
     val isAutoSimulating by viewModel.isAutoSimulating.collectAsStateWithLifecycle()
     val simulationStepLabel by viewModel.simulationStepLabel.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    val recentAuditScans by auditViewModel.recentScans.collectAsStateWithLifecycle()
+    val selectedReportScan by auditViewModel.selectedScan.collectAsStateWithLifecycle()
+    val selectedReportFindings by auditViewModel.selectedFindings.collectAsStateWithLifecycle()
+    val enrichingFindingId by auditViewModel.enrichingFindingId.collectAsStateWithLifecycle()
+    val auditStatusMessage by auditViewModel.statusMessage.collectAsStateWithLifecycle()
+    val sessionApiKey by auditViewModel.sessionLlmApiKey.collectAsStateWithLifecycle()
+
+    LaunchedEffect(auditStatusMessage) {
+        val msg = auditStatusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        auditViewModel.clearStatusMessage()
+    }
 
     var showSmsDisclosureDialog by remember { mutableStateOf(false) }
 
@@ -294,7 +331,7 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                if (secondaryScreen == SecondaryScreen.None) {
+                if (secondaryScreen == SecondaryScreen.None && selectedReportScan == null) {
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background,
@@ -317,7 +354,7 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                                         color = MaterialTheme.colorScheme.onBackground,
                                     )
                                     Text(
-                                        text = "No-VPN Security · ${selectedTab.label}",
+                                        text = "SPR IT ZONE · ${if (isBn) selectedTab.labelBn else selectedTab.label}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -325,6 +362,24 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                             }
                         },
                         actions = {
+                            IconButton(
+                                onClick = viewModel::openRules,
+                                modifier = Modifier.testTag("top_rules_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Rule,
+                                    contentDescription = if (isBn) "রুলস ও থ্রেট ডেটাবেস" else "Domain and sender rules",
+                                )
+                            }
+                            IconButton(
+                                onClick = viewModel::openSettings,
+                                modifier = Modifier.testTag("top_settings_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = if (isBn) "সেটিংস ও AI এজেন্ট" else "Settings and AI agent",
+                                )
+                            }
                             IconButton(
                                 onClick = viewModel::openSecurityPrivacy,
                                 modifier = Modifier.testTag("top_privacy_button"),
@@ -339,15 +394,16 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                 }
             },
             bottomBar = {
-                if (!useRail && secondaryScreen == SecondaryScreen.None) {
+                if (!useRail && secondaryScreen == SecondaryScreen.None && selectedReportScan == null) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         AppTab.entries.forEach { tab ->
                             val selected = selectedTab == tab
+                            val tabLabel = if (isBn) tab.labelBn else tab.label
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(tabIcon(tab, selected), contentDescription = tab.label) },
-                                label = { Text(tab.label, maxLines = 1) },
+                                icon = { Icon(tabIcon(tab, selected), contentDescription = tabLabel) },
+                                label = { Text(tabLabel, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
                             )
                         }
@@ -360,18 +416,19 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                if (useRail && secondaryScreen == SecondaryScreen.None) {
+                if (useRail && secondaryScreen == SecondaryScreen.None && selectedReportScan == null) {
                     NavigationRail(
                         modifier = Modifier.fillMaxHeight(),
                         containerColor = MaterialTheme.colorScheme.surface,
                     ) {
                         AppTab.entries.forEach { tab ->
                             val selected = selectedTab == tab
+                            val tabLabel = if (isBn) tab.labelBn else tab.label
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(tabIcon(tab, selected), contentDescription = tab.label) },
-                                label = { Text(tab.label) },
+                                icon = { Icon(tabIcon(tab, selected), contentDescription = tabLabel) },
+                                label = { Text(tabLabel) },
                                 modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}"),
                             )
                         }
@@ -389,6 +446,7 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                         showOpenMonitorButton = selectedTab != AppTab.SMS || secondaryScreen != SecondaryScreen.None,
                         onBlockSender = viewModel::blockSenderFromBanner,
                         onOpenMonitor = {
+                            auditViewModel.closeReport()
                             viewModel.selectTab(AppTab.SMS)
                         },
                         onDismiss = viewModel::dismissWarningBanner,
@@ -406,12 +464,80 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                             .widthIn(max = 760.dp)
                             .fillMaxHeight()
 
-                        when (secondaryScreen) {
-                            SecondaryScreen.SecurityPrivacy -> SecurityPrivacyScreen(
+                        val openScan = selectedReportScan
+                        when {
+                            openScan != null -> AuditReportScreen(
+                                scan = openScan,
+                                findings = selectedReportFindings,
+                                enrichingFindingId = enrichingFindingId,
+                                isBn = isBn,
+                                onBack = auditViewModel::closeReport,
+                                onEnrichFinding = { finding ->
+                                    auditViewModel.enrichFindingWithAi(finding, preferences.appLanguage)
+                                },
+                                onExport = { uri, format ->
+                                    auditViewModel.exportReport(context, uri, format)
+                                },
+                                modifier = bodyModifier,
+                            )
+                            secondaryScreen == SecondaryScreen.SecurityPrivacy -> SecurityPrivacyScreen(
                                 onBack = viewModel::closeSecondaryScreen,
                                 modifier = bodyModifier,
                             )
-                            SecondaryScreen.None -> when (selectedTab) {
+                            secondaryScreen == SecondaryScreen.Settings -> AgentSettingsScreen(
+                                preferences = preferences,
+                                sessionApiKey = sessionApiKey,
+                                onLanguageChange = viewModel::setAppLanguage,
+                                onThemeModeChange = viewModel::setThemeMode,
+                                onSaveLlmConfig = auditViewModel::saveLlmConfig,
+                                onSessionApiKeyChange = auditViewModel::updateSessionLlmApiKey,
+                                onOpenRules = viewModel::openRules,
+                                onOpenPrivacy = viewModel::openSecurityPrivacy,
+                                onBack = viewModel::closeSecondaryScreen,
+                                modifier = bodyModifier,
+                            )
+                            secondaryScreen == SecondaryScreen.Rules -> {
+                                BackHandler(onBack = viewModel::closeSecondaryScreen)
+                                Scaffold(
+                                    modifier = bodyModifier,
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    topBar = {
+                                        TopAppBar(
+                                            navigationIcon = {
+                                                IconButton(onClick = viewModel::closeSecondaryScreen) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                        contentDescription = if (isBn) "পিছনে যান" else "Back",
+                                                    )
+                                                }
+                                            },
+                                            title = {
+                                                Text(if (isBn) "ডোমেইন, সেন্ডার রুলস ও থ্রেট DB" else "Rules & Threat DB")
+                                            },
+                                        )
+                                    },
+                                ) { rulesPadding ->
+                                    DomainRulesScreen(
+                                        userRules = userRules,
+                                        senderRules = senderRules,
+                                        threatDomains = threatDomains,
+                                        alerts = alerts,
+                                        preferences = preferences,
+                                        isSyncingFeed = isSyncingFeed,
+                                        onAddRule = viewModel::addUserRule,
+                                        onDeleteRule = viewModel::deleteUserRule,
+                                        onAddSenderRule = viewModel::addSenderRule,
+                                        onDeleteSenderRule = viewModel::deleteSenderRule,
+                                        onSyncFeed = viewModel::syncFromCustomFeed,
+                                        onRetentionChange = viewModel::setRetentionDays,
+                                        onClearAlerts = viewModel::clearAlerts,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(rulesPadding),
+                                    )
+                                }
+                            }
+                            else -> when (selectedTab) {
                                 AppTab.PROTECT -> ProtectDashboardScreen(
                                     metrics = metrics,
                                     spyAudit = spyAudit,
@@ -419,8 +545,11 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                                     urlInput = urlInput,
                                     urlResult = urlResult,
                                     smsPermissionGranted = smsPermissionGranted,
+                                    recentAuditScans = recentAuditScans,
+                                    isBn = isBn,
                                     onUrlInputChange = viewModel::updateUrlInput,
                                     onScanUrlClick = viewModel::scanUrl,
+                                    onGoToAudit = { viewModel.selectTab(AppTab.AUDIT) },
                                     onGoToSms = { viewModel.selectTab(AppTab.SMS) },
                                     onGoToSpyCheck = {
                                         viewModel.selectTab(AppTab.SPY)
@@ -431,6 +560,11 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                                         viewModel.scanInstalledApps()
                                     },
                                     onUninstallPackage = openUninstall,
+                                    modifier = bodyModifier,
+                                )
+                                AppTab.AUDIT -> AuditHubScreen(
+                                    auditViewModel = auditViewModel,
+                                    isBn = isBn,
                                     modifier = bodyModifier,
                                 )
                                 AppTab.SMS -> SmsGuardScreen(
@@ -494,22 +628,6 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                                     onOpenAppInfo = openAppInfo,
                                     modifier = bodyModifier,
                                 )
-                                AppTab.RULES -> DomainRulesScreen(
-                                    userRules = userRules,
-                                    senderRules = senderRules,
-                                    threatDomains = threatDomains,
-                                    alerts = alerts,
-                                    preferences = preferences,
-                                    isSyncingFeed = isSyncingFeed,
-                                    onAddRule = viewModel::addUserRule,
-                                    onDeleteRule = viewModel::deleteUserRule,
-                                    onAddSenderRule = viewModel::addSenderRule,
-                                    onDeleteSenderRule = viewModel::deleteSenderRule,
-                                    onSyncFeed = viewModel::syncFromCustomFeed,
-                                    onRetentionChange = viewModel::setRetentionDays,
-                                    onClearAlerts = viewModel::clearAlerts,
-                                    modifier = bodyModifier,
-                                )
                             }
                         }
                     }
@@ -521,8 +639,8 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
 
 private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.PROTECT -> if (selected) Icons.Rounded.Shield else Icons.Outlined.Shield
+    AppTab.AUDIT -> if (selected) Icons.Rounded.BugReport else Icons.Outlined.BugReport
     AppTab.SMS -> if (selected) Icons.Rounded.MarkEmailUnread else Icons.Outlined.MarkEmailUnread
     AppTab.SPY -> if (selected) Icons.Rounded.Visibility else Icons.Outlined.Visibility
     AppTab.APPS -> if (selected) Icons.Rounded.Apps else Icons.Outlined.Apps
-    AppTab.RULES -> if (selected) Icons.Rounded.Rule else Icons.Outlined.Rule
 }

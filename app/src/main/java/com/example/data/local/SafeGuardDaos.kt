@@ -123,3 +123,49 @@ interface SecurityPreferencesDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(preferences: SecurityPreferencesEntity)
 }
+
+@Dao
+interface AuditScanDao {
+    @Query("SELECT * FROM audit_scans ORDER BY completedAtMs DESC LIMIT :limit")
+    fun observeRecentScans(limit: Int = 100): Flow<List<ScanSessionEntity>>
+
+    @Query("SELECT * FROM audit_scans WHERE id = :scanId LIMIT 1")
+    suspend fun getScanById(scanId: Long): ScanSessionEntity?
+
+    @Query("SELECT * FROM audit_scans WHERE scanType = :scanType AND targetName = :targetName ORDER BY completedAtMs DESC LIMIT 1")
+    suspend fun getLatestScanForTarget(scanType: String, targetName: String): ScanSessionEntity?
+
+    @Query("SELECT * FROM audit_findings WHERE scanId = :scanId ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END, confidenceScore DESC")
+    fun observeFindingsForScan(scanId: Long): Flow<List<VulnerabilityFindingEntity>>
+
+    @Query("SELECT * FROM audit_findings WHERE scanId = :scanId ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END, confidenceScore DESC")
+    suspend fun getFindingsForScan(scanId: Long): List<VulnerabilityFindingEntity>
+
+    @Query("SELECT * FROM audit_findings")
+    fun observeAllFindings(): Flow<List<VulnerabilityFindingEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertScan(scan: ScanSessionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFindings(findings: List<VulnerabilityFindingEntity>)
+
+    @Query("UPDATE audit_findings SET aiNote = :aiNote WHERE id = :findingId")
+    suspend fun updateFindingAiNote(findingId: Long, aiNote: String)
+
+    @Query("UPDATE audit_scans SET aiEnriched = 1 WHERE id = :scanId")
+    suspend fun markScanAiEnriched(scanId: Long)
+
+    @Query("DELETE FROM audit_findings WHERE scanId = :scanId")
+    suspend fun deleteFindingsForScan(scanId: Long)
+
+    @Query("DELETE FROM audit_scans WHERE id = :scanId")
+    suspend fun deleteScan(scanId: Long)
+
+    @Query("DELETE FROM audit_findings")
+    suspend fun clearAllFindings()
+
+    @Query("DELETE FROM audit_scans")
+    suspend fun clearAllScans()
+}
+

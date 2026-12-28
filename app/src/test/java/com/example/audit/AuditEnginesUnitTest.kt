@@ -1,0 +1,160 @@
+package com.example.audit
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AuditEnginesUnitTest {
+
+    @Test
+    fun `source code analyzer detects real vulnerabilities across languages`() {
+        val analyzer = SourceCodeAnalyzer()
+
+        val pythonVulns = analyzer.analyzeCode(
+            code = """
+                password = "supersecretpassword123"
+                q = "SELECT * FROM users WHERE name = " + user_input
+                data = pickle.loads(raw_bytes)
+                h = hashlib.md5(token)
+            """.trimIndent(),
+            fileName = "app.py",
+            language = SourceLanguage.PYTHON,
+        )
+        val ruleIds = pythonVulns.findings.map { it.ruleId }.toSet()
+        assertTrue(ruleIds.contains("SAST_HARDCODED_SECRET"))
+        assertTrue(ruleIds.contains("SAST_SQLI"))
+        assertTrue(ruleIds.contains("SAST_UNSAFE_DESERIALIZATION"))
+        assertTrue(ruleIds.contains("SAST_WEAK_CRYPTO"))
+
+        val phpXss = analyzer.analyzeCode(
+            code = "<?php\n  echo \$_GET['name'];\n?>",
+            fileName = "index.php",
+            language = SourceLanguage.PHP,
+        )
+        assertTrue(phpXss.findings.any { it.ruleId == "SAST_XSS_PHP" })
+
+        val jsXss = analyzer.analyzeCode(
+            code = "el.innerHTML = userInput;",
+            fileName = "view.js",
+            language = SourceLanguage.JAVASCRIPT,
+        )
+        assertTrue(jsXss.findings.any { it.ruleId == "SAST_XSS_DOM" })
+
+        val ktWebView = analyzer.analyzeCode(
+            code = "webView.addJavascriptInterface(bridge, \"Android\")\nLog.d(\"Auth\", \"userPassword=\$pwd\")",
+            fileName = "Main.kt",
+            language = SourceLanguage.KOTLIN,
+        )
+        assertTrue(ktWebView.findings.any { it.ruleId == "SAST_WEBVIEW_JS_BRIDGE" })
+        assertTrue(ktWebView.findings.any { it.ruleId == "SAST_SENSITIVE_LOG" })
+    }
+
+    @Test
+    fun `firebase rules analyzer flags public firestore rtdb and storage rules`() {
+        val analyzer = FirebaseRulesAnalyzer()
+
+        val firestore = analyzer.analyzeRules(
+            rulesText = """
+                rules_version = '2';
+                service cloud.firestore {
+                  match /databases/{database}/documents {
+                    match /{document=**} {
+                      allow read, write: if true;
+                    }
+                  }
+                }
+            """.trimIndent(),
+            fileName = "firestore.rules",
+        )
+        assertTrue(firestore.findings.any { it.ruleId == "FB_DSL_PUBLIC_WRITE" })
+        assertTrue(firestore.findings.any { it.ruleId == "FB_WILDCARD_MATCH" })
+        assertTrue(firestore.findings.any { it.ruleId == "FB_NO_AUTH_CHECK" })
+
+        val rtdb = analyzer.analyzeRules(
+            rulesText = """{ "rules": { ".read": true, ".write": true } }""",
+            fileName = "database.rules.json",
+        )
+        assertTrue(rtdb.findings.any { it.ruleId == "FB_RTDB_PUBLIC_READ" })
+        assertTrue(rtdb.findings.any { it.ruleId == "FB_RTDB_PUBLIC_WRITE" })
+
+        val storage = analyzer.analyzeRules(
+            rulesText = """
+                service firebase.storage {
+                  match /b/{bucket}/o {
+                    match /uploads/{file} {
+                      allow write: if request.auth != null;
+                    }
+                  }
+                }
+            """.trimIndent(),
+            fileName = "storage.rules",
+        )
+        assertTrue(storage.findings.any { it.ruleId == "FB_STORAGE_NO_SIZE_LIMIT" })
+    }
+
+    @Test
+    fun `apk text scanner finds leaked key patterns and cleartext endpoints`() {
+        val out = mutableListOf<AuditFindingDraft>()
+        val fakeKey = "AKIA" + "IOSFODNN7EXAMPLE"
+        ApkSecurityAnalyzer.scanTextForSecretsAndUrls(
+            text = "aws=$fakeKey\nendpoint=http://insecure-api.example.com/v1",
+            entryName = "assets/config.properties",
+            out = out,
+        )
+        assertTrue(out.any { it.ruleId == "APK_SECRET_AWS_KEY" })
+        assertTrue(out.any { it.ruleId == "APK_CLEARTEXT_URL" })
+    }
+
+    @Test
+    fun `website analyzer normalizes URLs and enforces authorization gate`() = runTest {
+        assertEquals("https://example.com", WebsiteSecurityAnalyzer.normalizeTargetUrl("example.com"))
+        assertNull(WebsiteSecurityAnalyzer.normalizeTargetUrl("not-a-host"))
+
+        val analyzer = WebsiteSecurityAnalyzer()
+        var threw = false
+        try {
+            analyzer.analyzeTarget("https://example.com", authorizedConfirmed = false)
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("Expected authorization gate to reject unauthorized scan", threw)
+    }
+
+    @Test
+    fun `audit scoring deduplicates findings and computes deterministic score and rescan delta`() {
+        val f1 = AuditFindingDraft(
+            ruleId = "R1", titleEn = "T", titleBn = "T", descriptionEn = "D", descriptionBn = "D",
+            severity = AuditSeverity.CRITICAL, affectedFile = "a.kt", location = "Line 1",
+            evidence = "e", impactEn = "i", impactBn = "i", confidenceScore = 70, confirmed = true,
+            falsePositiveNoteEn = "fp", falsePositiveNoteBn = "fp", owaspCategory = "OWASP",
+            cweId = "CWE-1", remediationEn = "fix", remediationBn = "fix", secureCodeExample = "ok",
+        )
+        val f1Dup = f1.copy(confidenceScore = 95)
+        val deduped = AuditScoring.deduplicate(listOf(f1, f1Dup))
+        assertEquals(1, deduped.size)
+        assertEquals(95, deduped.first().confidenceScore)
+        assertEquals(72, AuditScoring.computeSecurityScore(deduped))
+        assertEquals(100, AuditScoring.computeSecurityScore(emptyList()))
+        assertFalse(AuditScoring.DISCLAIMER_EN.contains("guaranteed 100%"))
+
+        val session = AuditScoring.buildSessionEntity(
+            AuditAnalysisOutput(
+                scanType = AuditScanType.SOURCE_CODE,
+                targetName = "a.kt",
+                targetDetail = "Kotlin",
+                findings = emptyList(),
+                engineVersion = "test",
+                startedAtMs = 1L,
+                completedAtMs = 2L,
+            ),
+            previousFindings = listOf(f1Dup.toEntity(1L)),
+            previousScanId = 1L,
+        )
+        assertEquals(1, session.fixedSincePrevious)
+        assertNotNull(session.summaryBn)
+    }
+}

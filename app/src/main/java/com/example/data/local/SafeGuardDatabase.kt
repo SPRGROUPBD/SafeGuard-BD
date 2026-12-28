@@ -13,8 +13,10 @@ import androidx.room.RoomDatabase
         SecurityAlertEntity::class,
         SecurityMetricsEntity::class,
         SecurityPreferencesEntity::class,
+        ScanSessionEntity::class,
+        VulnerabilityFindingEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class SafeGuardDatabase : RoomDatabase() {
@@ -24,6 +26,7 @@ abstract class SafeGuardDatabase : RoomDatabase() {
     abstract fun securityAlertDao(): SecurityAlertDao
     abstract fun securityMetricsDao(): SecurityMetricsDao
     abstract fun securityPreferencesDao(): SecurityPreferencesDao
+    abstract fun auditScanDao(): AuditScanDao
 
     companion object {
         @Volatile

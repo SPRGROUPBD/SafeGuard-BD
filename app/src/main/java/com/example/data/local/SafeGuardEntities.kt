@@ -81,4 +81,65 @@ data class SecurityPreferencesEntity(
     val historyRetentionDays: Int = 30,
     val customThreatFeedUrl: String = "",
     val smsDisclosureAccepted: Boolean = false,
+    val appLanguage: String = "EN",       // EN, BN
+    val themeMode: String = "DARK",       // DARK, LIGHT, SYSTEM
+    val llmEndpointUrl: String = "",      // Optional user-configured HTTPS OpenAI-compatible endpoint
+    val llmModelName: String = "gpt-4o-mini",
 )
+
+@Entity(
+    tableName = "audit_scans",
+    indices = [Index(value = ["startedAtMs"]), Index(value = ["scanType"])],
+)
+data class ScanSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val scanType: String,         // APK_FILE, SOURCE_CODE, WEBSITE_API, FIREBASE_RULES
+    val targetName: String,
+    val targetDetail: String,
+    val securityScore: Int,
+    val totalFindings: Int,
+    val criticalCount: Int,
+    val highCount: Int,
+    val mediumCount: Int,
+    val lowCount: Int,
+    val infoCount: Int,
+    val engineVersion: String,
+    val aiEnriched: Boolean = false,
+    val previousScanId: Long? = null,
+    val fixedSincePrevious: Int = 0,
+    val summaryEn: String,
+    val summaryBn: String,
+    val startedAtMs: Long,
+    val completedAtMs: Long,
+)
+
+@Entity(
+    tableName = "audit_findings",
+    indices = [Index(value = ["scanId"]), Index(value = ["severity"])],
+)
+data class VulnerabilityFindingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val scanId: Long,
+    val ruleId: String,
+    val titleEn: String,
+    val titleBn: String,
+    val descriptionEn: String,
+    val descriptionBn: String,
+    val severity: String,         // CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL
+    val affectedFile: String,
+    val location: String,
+    val evidence: String,
+    val impactEn: String,
+    val impactBn: String,
+    val confidenceScore: Int,     // 0..100
+    val confirmed: Boolean,
+    val falsePositiveNoteEn: String,
+    val falsePositiveNoteBn: String,
+    val owaspCategory: String,
+    val cweId: String,
+    val remediationEn: String,
+    val remediationBn: String,
+    val secureCodeExample: String,
+    val aiNote: String = "",
+)
+
