@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,11 +14,19 @@ import com.example.data.local.UserDomainRuleEntity
 import com.example.security.FeedUpdateResult
 import com.example.security.HttpJsonThreatFeedProvider
 import com.example.security.InstalledAppScanner
+import com.example.security.LiveSmsMonitorBus
+import com.example.security.SecurityRepository
 import com.example.security.SmsInboxScanner
+import com.example.security.SmsMonitorEvent
 import com.example.security.SmsPhishingAnalyzer
+import com.example.security.SmsSimulationScenario
+import com.example.security.SmsSimulationScenarios
 import com.example.security.SpywareDetector
+import com.example.security.ThreatNotificationHelper
 import com.example.security.UrlPhishingScanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -86,6 +95,20 @@ class SafeGuardViewModel(
     private val _isSyncingFeed = MutableStateFlow(false)
     val isSyncingFeed: StateFlow<Boolean> = _isSyncingFeed.asStateFlow()
 
+    private val _liveEvents = MutableStateFlow<List<SmsMonitorEvent>>(emptyList())
+    val liveEvents: StateFlow<List<SmsMonitorEvent>> = _liveEvents.asStateFlow()
+
+    private val _activeWarningBanner = MutableStateFlow<SmsMonitorEvent?>(null)
+    val activeWarningBanner: StateFlow<SmsMonitorEvent?> = _activeWarningBanner.asStateFlow()
+
+    private val _isAutoSimulating = MutableStateFlow(false)
+    val isAutoSimulating: StateFlow<Boolean> = _isAutoSimulating.asStateFlow()
+
+    private val _simulationStepLabel = MutableStateFlow<String?>(null)
+    val simulationStepLabel: StateFlow<String?> = _simulationStepLabel.asStateFlow()
+
+    private var simulationJob: Job? = null
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -117,8 +140,21 @@ class SafeGuardViewModel(
             launch {
                 container.securityRepository.observeAndSyncEngines().collectLatest {}
             }
+            launch {
+                LiveSmsMonitorBus.events.collect { event ->
+                    _liveEvents.value = (listOf(event) + _liveEvents.value).take(25)
+                    if (event.result.shouldAlert) {
+                        _activeWarningBanner.value = event
+                    }
+                }
+            }
             runSpywareAudit(silent = true)
         }
+    }
+
+    override fun onCleared() {
+        simulationJob?.cancel()
+        super.onCleared()
     }
 
     fun selectTab(tab: AppTab) {
@@ -220,6 +256,86 @@ class SafeGuardViewModel(
     fun toggleSmsAutoScan(enabled: Boolean) {
         viewModelScope.launch {
             container.securityRepository.updatePreferences { it.copy(smsAutoScanEnabled = enabled) }
+        }
+    }
+
+    // ---------- LIVE MONITORING & AUTOMATED RECEIVER SIMULATION ----------
+
+    fun dismissWarningBanner() {
+        _activeWarningBanner.value = null
+    }
+
+    fun clearLiveFeed() {
+        _liveEvents.value = emptyList()
+    }
+
+    fun blockSenderFromBanner(sender: String) {
+        addSenderRule(sender, SecurityRepository.RULE_BLACKLIST, "Blocked from instant warning banner")
+        _activeWarningBanner.value = null
+    }
+
+    fun simulateIncomingSms(context: Context, scenario: SmsSimulationScenario) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            runReceiverSimulationStep(appContext, scenario)
+        }
+    }
+
+    fun toggleAutoSimulation(context: Context) {
+        if (_isAutoSimulating.value) {
+            stopAutoSimulation()
+            return
+        }
+        val appContext = context.applicationContext
+        _isAutoSimulating.value = true
+        simulationJob = viewModelScope.launch {
+            try {
+                for ((index, scenario) in SmsSimulationScenarios.all.withIndex()) {
+                    _simulationStepLabel.value =
+                        "Step ${index + 1}/${SmsSimulationScenarios.all.size}: ${scenario.title}"
+                    runReceiverSimulationStep(appContext, scenario)
+                    if (index < SmsSimulationScenarios.all.lastIndex) {
+                        delay(2600L)
+                    }
+                }
+                _statusMessage.value = "Automated SMS receiver simulation completed."
+            } finally {
+                _isAutoSimulating.value = false
+                _simulationStepLabel.value = null
+            }
+        }
+    }
+
+    fun stopAutoSimulation() {
+        simulationJob?.cancel()
+        simulationJob = null
+        _isAutoSimulating.value = false
+        _simulationStepLabel.value = null
+    }
+
+    private suspend fun runReceiverSimulationStep(
+        appContext: Context,
+        scenario: SmsSimulationScenario,
+    ) {
+        container.securityRepository.ensureSeededAndLoadRules()
+        val result = container.smsAnalyzer.analyze(
+            sender = scenario.sender,
+            body = scenario.body,
+            timestampMs = System.currentTimeMillis(),
+        )
+        container.securityRepository.recordSmsScanned(result.shouldAlert)
+        LiveSmsMonitorBus.emit(
+            sender = scenario.sender,
+            body = scenario.body,
+            result = result,
+            isSimulated = true,
+            label = scenario.title,
+        )
+        if (result.shouldAlert) {
+            container.securityRepository.saveSmsThreat(result)
+            ThreatNotificationHelper.notifySmsThreat(appContext, result)
+        } else {
+            _statusMessage.value = "Simulated safe SMS cleared (${scenario.sender})."
         }
     }
 

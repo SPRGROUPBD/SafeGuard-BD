@@ -216,4 +216,23 @@ class SafeGuardSecurityUnitTest {
             OemCompatibilityHelper.detectVendor(manufacturer = "UnknownOEM", brand = "Other"),
         )
     }
+
+    @Test
+    fun `sms receiver simulation scenarios match expected threat alerts`() {
+        val analyzer = SmsPhishingAnalyzer(UrlPhishingScanner(seededEngine()))
+        for (scenario in SmsSimulationScenarios.all) {
+            val result = analyzer.analyze(scenario.sender, scenario.body)
+            assertEquals(
+                "Scenario ${scenario.id} alert mismatch",
+                scenario.expectedMaliciousOrSuspicious,
+                result.shouldAlert,
+            )
+            if (scenario.expectedMaliciousOrSuspicious) {
+                assertTrue(
+                    "Scenario ${scenario.id} should extract at least one URL",
+                    result.extractedUrls.isNotEmpty(),
+                )
+            }
+        }
+    }
 }

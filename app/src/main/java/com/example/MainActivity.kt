@@ -76,6 +76,7 @@ import com.example.security.ThreatNotificationHelper
 import com.example.ui.AppScanScreen
 import com.example.ui.AppTab
 import com.example.ui.DomainRulesScreen
+import com.example.ui.InstantWarningBanner
 import com.example.ui.ProtectDashboardScreen
 import com.example.ui.SafeGuardViewModel
 import com.example.ui.SecondaryScreen
@@ -136,6 +137,10 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
     val senderRules by viewModel.senderRules.collectAsStateWithLifecycle()
     val threatDomains by viewModel.threatDomains.collectAsStateWithLifecycle()
     val isSyncingFeed by viewModel.isSyncingFeed.collectAsStateWithLifecycle()
+    val liveEvents by viewModel.liveEvents.collectAsStateWithLifecycle()
+    val activeWarningBanner by viewModel.activeWarningBanner.collectAsStateWithLifecycle()
+    val isAutoSimulating by viewModel.isAutoSimulating.collectAsStateWithLifecycle()
+    val simulationStepLabel by viewModel.simulationStepLabel.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
 
     var showSmsDisclosureDialog by remember { mutableStateOf(false) }
@@ -373,110 +378,139 @@ private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
                     }
                 }
 
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val bodyModifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 760.dp)
-                        .fillMaxHeight()
+                    InstantWarningBanner(
+                        event = activeWarningBanner,
+                        showOpenMonitorButton = selectedTab != AppTab.SMS || secondaryScreen != SecondaryScreen.None,
+                        onBlockSender = viewModel::blockSenderFromBanner,
+                        onOpenMonitor = {
+                            viewModel.selectTab(AppTab.SMS)
+                        },
+                        onDismiss = viewModel::dismissWarningBanner,
+                        modifier = Modifier.widthIn(max = 760.dp),
+                    )
 
-                    when (secondaryScreen) {
-                        SecondaryScreen.SecurityPrivacy -> SecurityPrivacyScreen(
-                            onBack = viewModel::closeSecondaryScreen,
-                            modifier = bodyModifier,
-                        )
-                        SecondaryScreen.None -> when (selectedTab) {
-                            AppTab.PROTECT -> ProtectDashboardScreen(
-                                metrics = metrics,
-                                spyAudit = spyAudit,
-                                alerts = alerts,
-                                urlInput = urlInput,
-                                urlResult = urlResult,
-                                smsPermissionGranted = smsPermissionGranted,
-                                onUrlInputChange = viewModel::updateUrlInput,
-                                onScanUrlClick = viewModel::scanUrl,
-                                onGoToSms = { viewModel.selectTab(AppTab.SMS) },
-                                onGoToSpyCheck = {
-                                    viewModel.selectTab(AppTab.SPY)
-                                    viewModel.runSpywareAudit()
-                                },
-                                onGoToAppScan = {
-                                    viewModel.selectTab(AppTab.APPS)
-                                    viewModel.scanInstalledApps()
-                                },
-                                onUninstallPackage = openUninstall,
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        val bodyModifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 760.dp)
+                            .fillMaxHeight()
+
+                        when (secondaryScreen) {
+                            SecondaryScreen.SecurityPrivacy -> SecurityPrivacyScreen(
+                                onBack = viewModel::closeSecondaryScreen,
                                 modifier = bodyModifier,
                             )
-                            AppTab.SMS -> SmsGuardScreen(
-                                smsPermissionGranted = smsPermissionGranted,
-                                preferences = preferences,
-                                isScanningInbox = isScanningSms,
-                                inboxSummary = inboxSummary,
-                                smsAlerts = alerts,
-                                testSender = smsTestSender,
-                                testBody = smsTestInput,
-                                testResult = smsTestResult,
-                                onRequestSmsPermission = {
-                                    if (!preferences.smsDisclosureAccepted) {
-                                        showSmsDisclosureDialog = true
-                                    } else {
-                                        smsPermissionLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.RECEIVE_SMS,
-                                                Manifest.permission.READ_SMS,
-                                            ),
-                                        )
-                                    }
-                                },
-                                onScanInboxClick = viewModel::scanSmsInbox,
-                                onToggleAutoScan = viewModel::toggleSmsAutoScan,
-                                onTestSenderChange = viewModel::updateSmsTestSender,
-                                onTestBodyChange = viewModel::updateSmsTestInput,
-                                onAnalyzeSampleSms = viewModel::analyzeSampleSms,
-                                onAddSenderRule = { sender, ruleType ->
-                                    viewModel.addSenderRule(sender, ruleType)
-                                },
-                                modifier = bodyModifier,
-                            )
-                            AppTab.SPY -> SpyCheckScreen(
-                                audit = spyAudit,
-                                isAuditing = isAuditingSpyware,
-                                onRunAudit = { viewModel.runSpywareAudit(silent = false) },
-                                onOpenSettingsForFinding = openSettingsForFinding,
-                                onUninstallPackage = openUninstall,
-                                modifier = bodyModifier,
-                            )
-                            AppTab.APPS -> AppScanScreen(
-                                reports = appReports,
-                                isScanning = isScanningApps,
-                                preferences = preferences,
-                                onScanApps = viewModel::scanInstalledApps,
-                                onToggleAutoScan = viewModel::toggleAppAutoScan,
-                                onToggleAutoUninstallPrompt = viewModel::toggleAutoUninstallPrompt,
-                                onUninstallPackage = openUninstall,
-                                onOpenAppInfo = openAppInfo,
-                                modifier = bodyModifier,
-                            )
-                            AppTab.RULES -> DomainRulesScreen(
-                                userRules = userRules,
-                                senderRules = senderRules,
-                                threatDomains = threatDomains,
-                                alerts = alerts,
-                                preferences = preferences,
-                                isSyncingFeed = isSyncingFeed,
-                                onAddRule = viewModel::addUserRule,
-                                onDeleteRule = viewModel::deleteUserRule,
-                                onAddSenderRule = viewModel::addSenderRule,
-                                onDeleteSenderRule = viewModel::deleteSenderRule,
-                                onSyncFeed = viewModel::syncFromCustomFeed,
-                                onRetentionChange = viewModel::setRetentionDays,
-                                onClearAlerts = viewModel::clearAlerts,
-                                modifier = bodyModifier,
-                            )
+                            SecondaryScreen.None -> when (selectedTab) {
+                                AppTab.PROTECT -> ProtectDashboardScreen(
+                                    metrics = metrics,
+                                    spyAudit = spyAudit,
+                                    alerts = alerts,
+                                    urlInput = urlInput,
+                                    urlResult = urlResult,
+                                    smsPermissionGranted = smsPermissionGranted,
+                                    onUrlInputChange = viewModel::updateUrlInput,
+                                    onScanUrlClick = viewModel::scanUrl,
+                                    onGoToSms = { viewModel.selectTab(AppTab.SMS) },
+                                    onGoToSpyCheck = {
+                                        viewModel.selectTab(AppTab.SPY)
+                                        viewModel.runSpywareAudit()
+                                    },
+                                    onGoToAppScan = {
+                                        viewModel.selectTab(AppTab.APPS)
+                                        viewModel.scanInstalledApps()
+                                    },
+                                    onUninstallPackage = openUninstall,
+                                    modifier = bodyModifier,
+                                )
+                                AppTab.SMS -> SmsGuardScreen(
+                                    smsPermissionGranted = smsPermissionGranted,
+                                    metrics = metrics,
+                                    preferences = preferences,
+                                    isScanningInbox = isScanningSms,
+                                    inboxSummary = inboxSummary,
+                                    liveEvents = liveEvents,
+                                    isAutoSimulating = isAutoSimulating,
+                                    simulationStepLabel = simulationStepLabel,
+                                    smsAlerts = alerts,
+                                    testSender = smsTestSender,
+                                    testBody = smsTestInput,
+                                    testResult = smsTestResult,
+                                    onRequestSmsPermission = {
+                                        if (!preferences.smsDisclosureAccepted) {
+                                            showSmsDisclosureDialog = true
+                                        } else {
+                                            smsPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.RECEIVE_SMS,
+                                                    Manifest.permission.READ_SMS,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    onScanInboxClick = viewModel::scanSmsInbox,
+                                    onToggleAutoScan = viewModel::toggleSmsAutoScan,
+                                    onSimulateScenario = { scenario ->
+                                        viewModel.simulateIncomingSms(context, scenario)
+                                    },
+                                    onToggleAutoSimulation = {
+                                        viewModel.toggleAutoSimulation(context)
+                                    },
+                                    onClearLiveFeed = viewModel::clearLiveFeed,
+                                    onTestSenderChange = viewModel::updateSmsTestSender,
+                                    onTestBodyChange = viewModel::updateSmsTestInput,
+                                    onAnalyzeSampleSms = viewModel::analyzeSampleSms,
+                                    onAddSenderRule = { sender, ruleType ->
+                                        viewModel.addSenderRule(sender, ruleType)
+                                    },
+                                    modifier = bodyModifier,
+                                )
+                                AppTab.SPY -> SpyCheckScreen(
+                                    audit = spyAudit,
+                                    isAuditing = isAuditingSpyware,
+                                    onRunAudit = { viewModel.runSpywareAudit(silent = false) },
+                                    onOpenSettingsForFinding = openSettingsForFinding,
+                                    onUninstallPackage = openUninstall,
+                                    modifier = bodyModifier,
+                                )
+                                AppTab.APPS -> AppScanScreen(
+                                    reports = appReports,
+                                    isScanning = isScanningApps,
+                                    preferences = preferences,
+                                    onScanApps = viewModel::scanInstalledApps,
+                                    onToggleAutoScan = viewModel::toggleAppAutoScan,
+                                    onToggleAutoUninstallPrompt = viewModel::toggleAutoUninstallPrompt,
+                                    onUninstallPackage = openUninstall,
+                                    onOpenAppInfo = openAppInfo,
+                                    modifier = bodyModifier,
+                                )
+                                AppTab.RULES -> DomainRulesScreen(
+                                    userRules = userRules,
+                                    senderRules = senderRules,
+                                    threatDomains = threatDomains,
+                                    alerts = alerts,
+                                    preferences = preferences,
+                                    isSyncingFeed = isSyncingFeed,
+                                    onAddRule = viewModel::addUserRule,
+                                    onDeleteRule = viewModel::deleteUserRule,
+                                    onAddSenderRule = viewModel::addSenderRule,
+                                    onDeleteSenderRule = viewModel::deleteSenderRule,
+                                    onSyncFeed = viewModel::syncFromCustomFeed,
+                                    onRetentionChange = viewModel::setRetentionDays,
+                                    onClearAlerts = viewModel::clearAlerts,
+                                    modifier = bodyModifier,
+                                )
+                            }
                         }
                     }
                 }

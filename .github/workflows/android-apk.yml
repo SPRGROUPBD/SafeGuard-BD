@@ -8,6 +8,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Xmx3g -Dfile.encoding=UTF-8"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,8 +23,17 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Install required Android SDK packages and accept licenses
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "build-tools;36.0.0" || true
+          sdkmanager "platforms;android-37" || sdkmanager "platforms;android-37.0" || true
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
 
       - name: Ensure CI debug keystore exists
         run: |
@@ -39,13 +50,14 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: SafeGuard-BD-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

@@ -45,6 +45,14 @@ class SmsPhishingReceiver : BroadcastReceiver() {
                         timestampMs = latestTimestamp,
                     )
                     app.container.securityRepository.recordSmsScanned(result.shouldAlert)
+                    LiveSmsMonitorBus.emit(
+                        sender = sender,
+                        body = bodyBuilder.toString(),
+                        result = result,
+                        isSimulated = false,
+                        label = "Live Carrier SMS",
+                        timestampMs = latestTimestamp,
+                    )
                     if (result.shouldAlert) {
                         app.container.securityRepository.saveSmsThreat(result)
                         ThreatNotificationHelper.notifySmsThreat(context, result)
