@@ -1,0 +1,6 @@
+{
+  "name": "SafeGuard BD",
+  "description": "No-VPN Android security suite with real-time SMS phishing link detection, phone surveillance/spyware check, installed app scanner with uninstall prompt, and URL scanner.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

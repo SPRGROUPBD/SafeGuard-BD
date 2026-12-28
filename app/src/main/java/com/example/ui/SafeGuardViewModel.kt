@@ -1,0 +1,324 @@
+package com.example.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.AppContainer
+import com.example.data.local.SecurityAlertEntity
+import com.example.data.local.SecurityMetricsEntity
+import com.example.data.local.SecurityPreferencesEntity
+import com.example.data.local.ThreatDomainEntity
+import com.example.data.local.UserDomainRuleEntity
+import com.example.security.InstalledAppScanner
+import com.example.security.SecurityRepository
+import com.example.security.SmsInboxScanner
+import com.example.security.SmsPhishingAnalyzer
+import com.example.security.SpywareDetector
+import com.example.security.UrlPhishingScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class AppTab(val label: String) {
+    PROTECT("Protect"),
+    SMS("SMS"),
+    SPY("Spy Check"),
+    APPS("Apps"),
+    RULES("Rules"),
+}
+
+sealed class SecondaryScreen {
+    data object None : SecondaryScreen()
+    data object SecurityPrivacy : SecondaryScreen()
+}
+
+class SafeGuardViewModel(
+    private val container: AppContainer,
+) : ViewModel() {
+
+    private val _selectedTab = MutableStateFlow(AppTab.PROTECT)
+    val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _secondaryScreen = MutableStateFlow<SecondaryScreen>(SecondaryScreen.None)
+    val secondaryScreen: StateFlow<SecondaryScreen> = _secondaryScreen.asStateFlow()
+
+    private val _urlInput = MutableStateFlow("")
+    val urlInput: StateFlow<String> = _urlInput.asStateFlow()
+
+    private val _urlResult = MutableStateFlow<UrlPhishingScanner.ScanResult?>(null)
+    val urlResult: StateFlow<UrlPhishingScanner.ScanResult?> = _urlResult.asStateFlow()
+
+    private val _smsTestInput = MutableStateFlow("")
+    val smsTestInput: StateFlow<String> = _smsTestInput.asStateFlow()
+
+    private val _smsTestSender = MutableStateFlow("+8801700000000")
+    val smsTestSender: StateFlow<String> = _smsTestSender.asStateFlow()
+
+    private val _smsTestResult = MutableStateFlow<SmsPhishingAnalyzer.SmsScanResult?>(null)
+    val smsTestResult: StateFlow<SmsPhishingAnalyzer.SmsScanResult?> = _smsTestResult.asStateFlow()
+
+    private val _inboxSummary = MutableStateFlow<SmsInboxScanner.InboxScanSummary?>(null)
+    val inboxSummary: StateFlow<SmsInboxScanner.InboxScanSummary?> = _inboxSummary.asStateFlow()
+
+    private val _isScanningSms = MutableStateFlow(false)
+    val isScanningSms: StateFlow<Boolean> = _isScanningSms.asStateFlow()
+
+    private val _spyAudit = MutableStateFlow<SpywareDetector.AuditReport?>(null)
+    val spyAudit: StateFlow<SpywareDetector.AuditReport?> = _spyAudit.asStateFlow()
+
+    private val _isAuditingSpyware = MutableStateFlow(false)
+    val isAuditingSpyware: StateFlow<Boolean> = _isAuditingSpyware.asStateFlow()
+
+    private val _appReports = MutableStateFlow<List<InstalledAppScanner.AppScanReport>>(emptyList())
+    val appReports: StateFlow<List<InstalledAppScanner.AppScanReport>> = _appReports.asStateFlow()
+
+    private val _isScanningApps = MutableStateFlow(false)
+    val isScanningApps: StateFlow<Boolean> = _isScanningApps.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    val metrics: StateFlow<SecurityMetricsEntity> = container.securityRepository.metricsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SecurityMetricsEntity())
+
+    val preferences: StateFlow<SecurityPreferencesEntity> = container.securityRepository.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SecurityPreferencesEntity())
+
+    val alerts: StateFlow<List<SecurityAlertEntity>> = container.securityRepository.alertsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val latestUnresolvedAppThreat: StateFlow<SecurityAlertEntity?> =
+        container.securityRepository.latestUnresolvedAppThreatFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val userRules: StateFlow<List<UserDomainRuleEntity>> = container.securityRepository.userRulesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val threatDomains: StateFlow<List<ThreatDomainEntity>> = container.securityRepository.threatDomainsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    init {
+        viewModelScope.launch {
+            container.securityRepository.ensureSeededAndLoadRules()
+            launch {
+                container.securityRepository.observeAndSyncEngine().collectLatest {}
+            }
+            // Automatically run a fast initial surveillance check on launch
+            runSpywareAudit(silent = true)
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        _selectedTab.value = tab
+        _secondaryScreen.value = SecondaryScreen.None
+    }
+
+    fun openSecurityPrivacy() {
+        _secondaryScreen.value = SecondaryScreen.SecurityPrivacy
+    }
+
+    fun closeSecondaryScreen() {
+        _secondaryScreen.value = SecondaryScreen.None
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+
+    // ---------- URL SCANNER ----------
+
+    fun updateUrlInput(value: String) {
+        _urlInput.value = value
+    }
+
+    fun scanUrl(overrideUrl: String? = null) {
+        val target = (overrideUrl ?: _urlInput.value).trim()
+        if (overrideUrl != null) _urlInput.value = overrideUrl
+        viewModelScope.launch {
+            container.securityRepository.ensureSeededAndLoadRules()
+            val result = container.urlScanner.scan(target)
+            _urlResult.value = result
+            container.securityRepository.recordUrlScanned()
+            container.securityRepository.saveUrlThreat(result)
+        }
+    }
+
+    // ---------- SMS GUARD ----------
+
+    fun updateSmsTestSender(sender: String) {
+        _smsTestSender.value = sender
+    }
+
+    fun updateSmsTestInput(body: String) {
+        _smsTestInput.value = body
+    }
+
+    fun analyzeSampleSms(overrideBody: String? = null) {
+        val body = (overrideBody ?: _smsTestInput.value).trim()
+        if (overrideBody != null) _smsTestInput.value = overrideBody
+        if (body.isEmpty()) {
+            _statusMessage.value = "Paste an SMS message to inspect."
+            return
+        }
+        viewModelScope.launch {
+            container.securityRepository.ensureSeededAndLoadRules()
+            val result = container.smsAnalyzer.analyze(_smsTestSender.value, body)
+            _smsTestResult.value = result
+            container.securityRepository.recordSmsScanned(result.shouldAlert)
+            if (result.shouldAlert) {
+                container.securityRepository.saveSmsThreat(result)
+                _statusMessage.value = "Phishing/scam alert recorded (${result.riskScore}/100)."
+            } else {
+                _statusMessage.value = "No phishing links or scam signals found."
+            }
+        }
+    }
+
+    fun scanSmsInbox() {
+        viewModelScope.launch {
+            _isScanningSms.value = true
+            try {
+                container.securityRepository.ensureSeededAndLoadRules()
+                val summary = withContext(Dispatchers.IO) {
+                    container.smsInboxScanner.scanRecentInbox(limit = 150)
+                }
+                _inboxSummary.value = summary
+                if (!summary.permissionGranted) {
+                    _statusMessage.value = "Grant SMS permission to scan your inbox locally."
+                } else {
+                    summary.flaggedMessages.forEach { msg ->
+                        container.securityRepository.saveSmsThreat(msg)
+                    }
+                    _statusMessage.value =
+                        "Scanned ${summary.totalScanned} SMS · ${summary.flaggedMessages.size} threat(s) found."
+                }
+            } finally {
+                _isScanningSms.value = false
+            }
+        }
+    }
+
+    fun toggleSmsAutoScan(enabled: Boolean) {
+        viewModelScope.launch {
+            container.securityRepository.updatePreferences { it.copy(smsAutoScanEnabled = enabled) }
+            _statusMessage.value = if (enabled) {
+                "Auto SMS phishing detection enabled."
+            } else {
+                "Auto SMS phishing detection paused."
+            }
+        }
+    }
+
+    // ---------- SPYWARE ("NOJORDARI") CHECK ----------
+
+    fun runSpywareAudit(silent: Boolean = false) {
+        viewModelScope.launch {
+            _isAuditingSpyware.value = true
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    container.spywareDetector.runAudit()
+                }
+                _spyAudit.value = report
+                container.securityRepository.markSpyAuditCompleted(report.checkedAtMs)
+                if (!silent) {
+                    _statusMessage.value = if (report.findings.isEmpty()) {
+                        "Surveillance check clear — no risky admin/reader services found."
+                    } else {
+                        "Found ${report.findings.size} surveillance indicator(s) to review."
+                    }
+                }
+            } finally {
+                _isAuditingSpyware.value = false
+            }
+        }
+    }
+
+    // ---------- INSTALLED APP SCANNER ----------
+
+    fun scanInstalledApps() {
+        viewModelScope.launch {
+            _isScanningApps.value = true
+            try {
+                container.securityRepository.ensureSeededAndLoadRules()
+                val reports = withContext(Dispatchers.IO) {
+                    container.appScanner.scanAllInstalledUserApps()
+                }
+                _appReports.value = reports
+                val flagged = reports.filter { it.shouldRecommendUninstall }
+                container.securityRepository.recordBatchAppsScanned(reports.size, flagged.size)
+                flagged.forEach { report ->
+                    container.securityRepository.saveAppThreat(report)
+                }
+                _statusMessage.value = "Scanned ${reports.size} installed app(s) · ${flagged.size} flagged."
+            } finally {
+                _isScanningApps.value = false
+            }
+        }
+    }
+
+    fun toggleAppAutoScan(enabled: Boolean) {
+        viewModelScope.launch {
+            container.securityRepository.updatePreferences { it.copy(appAutoScanEnabled = enabled) }
+        }
+    }
+
+    fun toggleAutoUninstallPrompt(enabled: Boolean) {
+        viewModelScope.launch {
+            container.securityRepository.updatePreferences { it.copy(autoOpenUninstallPrompt = enabled) }
+        }
+    }
+
+    fun markAppThreatResolved(packageName: String) {
+        viewModelScope.launch {
+            container.securityRepository.markAppAlertResolved(packageName)
+        }
+    }
+
+    // ---------- RULES & ALERTS ----------
+
+    fun addUserRule(domain: String, ruleType: String, note: String = "") {
+        viewModelScope.launch {
+            val result = container.securityRepository.addOrUpdateUserRule(domain, ruleType, note)
+            result.onSuccess { normalized ->
+                _statusMessage.value = "Added $normalized to ${ruleType.lowercase()}."
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Invalid domain."
+            }
+        }
+    }
+
+    fun deleteUserRule(domain: String) {
+        viewModelScope.launch {
+            container.securityRepository.deleteUserRule(domain)
+            _statusMessage.value = "Removed rule for $domain."
+        }
+    }
+
+    fun clearAlerts() {
+        viewModelScope.launch {
+            container.securityRepository.clearAlerts()
+            _statusMessage.value = "Alert history cleared."
+        }
+    }
+
+    fun setRetentionDays(days: Int) {
+        viewModelScope.launch {
+            container.securityRepository.updatePreferences { it.copy(historyRetentionDays = days) }
+            val pruned = container.securityRepository.pruneExpiredAlerts()
+            _statusMessage.value = "Retention set to $days days ($pruned expired alert(s) removed)."
+        }
+    }
+
+    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return SafeGuardViewModel(container) as T
+        }
+    }
+}

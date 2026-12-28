@@ -1,0 +1,101 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ThreatDomainDao {
+    @Query("SELECT * FROM threat_domains ORDER BY category ASC, domain ASC")
+    fun observeAll(): Flow<List<ThreatDomainEntity>>
+
+    @Query("SELECT * FROM threat_domains")
+    suspend fun getAll(): List<ThreatDomainEntity>
+
+    @Query("SELECT COUNT(*) FROM threat_domains")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(domains: List<ThreatDomainEntity>)
+}
+
+@Dao
+interface UserDomainRuleDao {
+    @Query("SELECT * FROM user_domain_rules ORDER BY createdAtMs DESC")
+    fun observeAll(): Flow<List<UserDomainRuleEntity>>
+
+    @Query("SELECT * FROM user_domain_rules")
+    suspend fun getAll(): List<UserDomainRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(rule: UserDomainRuleEntity)
+
+    @Query("DELETE FROM user_domain_rules WHERE domain = :domain")
+    suspend fun deleteByDomain(domain: String)
+}
+
+@Dao
+interface SecurityAlertDao {
+    @Query("SELECT * FROM security_alerts ORDER BY timestampMs DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 200): Flow<List<SecurityAlertEntity>>
+
+    @Query("SELECT * FROM security_alerts WHERE alertType = 'APP_THREAT' AND resolved = 0 ORDER BY timestampMs DESC LIMIT 1")
+    fun observeLatestUnresolvedAppThreat(): Flow<SecurityAlertEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(alert: SecurityAlertEntity): Long
+
+    @Query("UPDATE security_alerts SET resolved = 1 WHERE targetPackage = :packageName")
+    suspend fun markPackageResolved(packageName: String)
+
+    @Query("DELETE FROM security_alerts WHERE timestampMs < :cutoffMs")
+    suspend fun deleteOlderThan(cutoffMs: Long): Int
+
+    @Query("DELETE FROM security_alerts")
+    suspend fun clearAll()
+}
+
+@Dao
+interface SecurityMetricsDao {
+    @Query("SELECT * FROM security_metrics WHERE id = 1")
+    fun observeMetrics(): Flow<SecurityMetricsEntity?>
+
+    @Query("SELECT * FROM security_metrics WHERE id = 1")
+    suspend fun getMetrics(): SecurityMetricsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(metrics: SecurityMetricsEntity)
+
+    @Query(
+        """
+        UPDATE security_metrics SET
+            smsScannedCount = smsScannedCount + :smsDelta,
+            smsThreatsCount = smsThreatsCount + :smsThreatDelta,
+            appsScannedCount = appsScannedCount + :appDelta,
+            appsFlaggedCount = appsFlaggedCount + :appFlaggedDelta,
+            urlsScannedCount = urlsScannedCount + :urlDelta
+        WHERE id = 1
+        """
+    )
+    suspend fun incrementCounters(
+        smsDelta: Long = 0L,
+        smsThreatDelta: Long = 0L,
+        appDelta: Long = 0L,
+        appFlaggedDelta: Long = 0L,
+        urlDelta: Long = 0L,
+    )
+}
+
+@Dao
+interface SecurityPreferencesDao {
+    @Query("SELECT * FROM security_preferences WHERE id = 1")
+    fun observePreferences(): Flow<SecurityPreferencesEntity?>
+
+    @Query("SELECT * FROM security_preferences WHERE id = 1")
+    suspend fun getPreferences(): SecurityPreferencesEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(preferences: SecurityPreferencesEntity)
+}

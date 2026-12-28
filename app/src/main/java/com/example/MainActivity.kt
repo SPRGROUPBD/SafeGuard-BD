@@ -1,0 +1,435 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.Rule
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.MarkEmailUnread
+import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.Rule
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.security.InstalledAppScanner
+import com.example.security.SpywareDetector
+import com.example.security.ThreatNotificationHelper
+import com.example.ui.AppScanScreen
+import com.example.ui.AppTab
+import com.example.ui.DomainRulesScreen
+import com.example.ui.ProtectDashboardScreen
+import com.example.ui.SafeGuardViewModel
+import com.example.ui.SecondaryScreen
+import com.example.ui.SecurityPrivacyScreen
+import com.example.ui.SmsGuardScreen
+import com.example.ui.SpyCheckScreen
+import com.example.ui.theme.SafeGuardBDTheme
+import com.example.ui.theme.SafeGuardTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val appContainer = (application as SafeGuardApp).container
+
+        setContent {
+            SafeGuardBDTheme {
+                val vm: SafeGuardViewModel = viewModel(
+                    factory = SafeGuardViewModel.Factory(appContainer),
+                )
+                LaunchedEffect(intent?.getStringExtra(ThreatNotificationHelper.EXTRA_OPEN_TAB)) {
+                    when (intent?.getStringExtra(ThreatNotificationHelper.EXTRA_OPEN_TAB)) {
+                        "SMS" -> vm.selectTab(AppTab.SMS)
+                        "APPS" -> vm.selectTab(AppTab.APPS)
+                    }
+                }
+                SafeGuardRoot(viewModel = vm)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SafeGuardRoot(viewModel: SafeGuardViewModel) {
+    val context = LocalContext.current
+    val sec = SafeGuardTheme.securityColors
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val secondaryScreen by viewModel.secondaryScreen.collectAsStateWithLifecycle()
+    val metrics by viewModel.metrics.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val alerts by viewModel.alerts.collectAsStateWithLifecycle()
+    val unresolvedAppThreat by viewModel.latestUnresolvedAppThreat.collectAsStateWithLifecycle()
+    val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
+    val urlResult by viewModel.urlResult.collectAsStateWithLifecycle()
+    val smsTestSender by viewModel.smsTestSender.collectAsStateWithLifecycle()
+    val smsTestInput by viewModel.smsTestInput.collectAsStateWithLifecycle()
+    val smsTestResult by viewModel.smsTestResult.collectAsStateWithLifecycle()
+    val inboxSummary by viewModel.inboxSummary.collectAsStateWithLifecycle()
+    val isScanningSms by viewModel.isScanningSms.collectAsStateWithLifecycle()
+    val spyAudit by viewModel.spyAudit.collectAsStateWithLifecycle()
+    val isAuditingSpyware by viewModel.isAuditingSpyware.collectAsStateWithLifecycle()
+    val appReports by viewModel.appReports.collectAsStateWithLifecycle()
+    val isScanningApps by viewModel.isScanningApps.collectAsStateWithLifecycle()
+    val userRules by viewModel.userRules.collectAsStateWithLifecycle()
+    val threatDomains by viewModel.threatDomains.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    var smsPermissionGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        smsPermissionGranted = results[Manifest.permission.RECEIVE_SMS] == true &&
+            results[Manifest.permission.READ_SMS] == true
+        if (smsPermissionGranted) {
+            viewModel.scanSmsInbox()
+        }
+    }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(statusMessage) {
+        val msg = statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearStatusMessage()
+    }
+
+    val openUninstall: (String) -> Unit = { pkg ->
+        runCatching {
+            context.startActivity(InstalledAppScanner.buildUninstallIntent(pkg))
+        }
+    }
+
+    val openAppInfo: (String) -> Unit = { pkg ->
+        runCatching {
+            context.startActivity(InstalledAppScanner.buildAppInfoIntent(pkg))
+        }
+    }
+
+    val openSettingsForFinding: (SpywareDetector.SurveillanceFinding) -> Unit = { finding ->
+        val intent = when (finding.category) {
+            SpywareDetector.FindingCategory.DEVICE_ADMIN ->
+                Intent(Settings.ACTION_SECURITY_SETTINGS)
+            SpywareDetector.FindingCategory.ACCESSIBILITY_SERVICE ->
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            SpywareDetector.FindingCategory.NOTIFICATION_LISTENER ->
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            SpywareDetector.FindingCategory.ADB_DEBUGGING ->
+                Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            SpywareDetector.FindingCategory.SPY_PERMISSIONS ->
+                finding.packageName?.let { InstalledAppScanner.buildAppInfoIntent(it) }
+                    ?: Intent(Settings.ACTION_APPLICATION_SETTINGS)
+        }.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { context.startActivity(intent) }
+    }
+
+    // Auto-popup Uninstall warning dialog when a newly installed app is flagged
+    val activeAppThreat = unresolvedAppThreat
+    if (activeAppThreat != null && preferences.autoOpenUninstallPrompt && activeAppThreat.targetPackage != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.markAppThreatResolved(activeAppThreat.targetPackage) },
+            icon = { Icon(Icons.Rounded.WarningAmber, null, tint = sec.malicious) },
+            title = { Text(activeAppThreat.title) },
+            text = {
+                Text("${activeAppThreat.detail}\n\nTap Uninstall to remove this app via Android's system dialog.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val pkg = activeAppThreat.targetPackage
+                        viewModel.markAppThreatResolved(pkg)
+                        openUninstall(pkg)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = sec.malicious),
+                ) {
+                    Text(stringResource(R.string.action_uninstall))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.markAppThreatResolved(activeAppThreat.targetPackage) }) {
+                    Text("Keep / Review Later")
+                }
+            },
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 840.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                if (secondaryScreen == SecondaryScreen.None) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                        ),
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                    Text(
+                                        text = "No-VPN Security · ${selectedTab.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = viewModel::openSecurityPrivacy,
+                                modifier = Modifier.testTag("top_privacy_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Policy,
+                                    contentDescription = stringResource(R.string.cd_privacy_info),
+                                )
+                            }
+                        },
+                    )
+                }
+            },
+            bottomBar = {
+                if (!useRail && secondaryScreen == SecondaryScreen.None) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        AppTab.entries.forEach { tab ->
+                            val selected = selectedTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = { Icon(tabIcon(tab, selected), contentDescription = tab.label) },
+                                label = { Text(tab.label, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                if (useRail && secondaryScreen == SecondaryScreen.None) {
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight(),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ) {
+                        AppTab.entries.forEach { tab ->
+                            val selected = selectedTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = { Icon(tabIcon(tab, selected), contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    val bodyModifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 760.dp)
+                        .fillMaxHeight()
+
+                    when (secondaryScreen) {
+                        SecondaryScreen.SecurityPrivacy -> SecurityPrivacyScreen(
+                            onBack = viewModel::closeSecondaryScreen,
+                            modifier = bodyModifier,
+                        )
+                        SecondaryScreen.None -> when (selectedTab) {
+                            AppTab.PROTECT -> ProtectDashboardScreen(
+                                metrics = metrics,
+                                spyAudit = spyAudit,
+                                alerts = alerts,
+                                urlInput = urlInput,
+                                urlResult = urlResult,
+                                smsPermissionGranted = smsPermissionGranted,
+                                onUrlInputChange = viewModel::updateUrlInput,
+                                onScanUrlClick = viewModel::scanUrl,
+                                onGoToSms = { viewModel.selectTab(AppTab.SMS) },
+                                onGoToSpyCheck = {
+                                    viewModel.selectTab(AppTab.SPY)
+                                    viewModel.runSpywareAudit()
+                                },
+                                onGoToAppScan = {
+                                    viewModel.selectTab(AppTab.APPS)
+                                    viewModel.scanInstalledApps()
+                                },
+                                onUninstallPackage = openUninstall,
+                                modifier = bodyModifier,
+                            )
+                            AppTab.SMS -> SmsGuardScreen(
+                                smsPermissionGranted = smsPermissionGranted,
+                                preferences = preferences,
+                                isScanningInbox = isScanningSms,
+                                inboxSummary = inboxSummary,
+                                smsAlerts = alerts,
+                                testSender = smsTestSender,
+                                testBody = smsTestInput,
+                                testResult = smsTestResult,
+                                onRequestSmsPermission = {
+                                    smsPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.RECEIVE_SMS,
+                                            Manifest.permission.READ_SMS,
+                                        ),
+                                    )
+                                },
+                                onScanInboxClick = viewModel::scanSmsInbox,
+                                onToggleAutoScan = viewModel::toggleSmsAutoScan,
+                                onTestSenderChange = viewModel::updateSmsTestSender,
+                                onTestBodyChange = viewModel::updateSmsTestInput,
+                                onAnalyzeSampleSms = viewModel::analyzeSampleSms,
+                                modifier = bodyModifier,
+                            )
+                            AppTab.SPY -> SpyCheckScreen(
+                                audit = spyAudit,
+                                isAuditing = isAuditingSpyware,
+                                onRunAudit = { viewModel.runSpywareAudit(silent = false) },
+                                onOpenSettingsForFinding = openSettingsForFinding,
+                                onUninstallPackage = openUninstall,
+                                modifier = bodyModifier,
+                            )
+                            AppTab.APPS -> AppScanScreen(
+                                reports = appReports,
+                                isScanning = isScanningApps,
+                                preferences = preferences,
+                                onScanApps = viewModel::scanInstalledApps,
+                                onToggleAutoScan = viewModel::toggleAppAutoScan,
+                                onToggleAutoUninstallPrompt = viewModel::toggleAutoUninstallPrompt,
+                                onUninstallPackage = openUninstall,
+                                onOpenAppInfo = openAppInfo,
+                                modifier = bodyModifier,
+                            )
+                            AppTab.RULES -> DomainRulesScreen(
+                                userRules = userRules,
+                                threatDomains = threatDomains,
+                                alerts = alerts,
+                                preferences = preferences,
+                                onAddRule = viewModel::addUserRule,
+                                onDeleteRule = viewModel::deleteUserRule,
+                                onRetentionChange = viewModel::setRetentionDays,
+                                onClearAlerts = viewModel::clearAlerts,
+                                modifier = bodyModifier,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
+    AppTab.PROTECT -> if (selected) Icons.Rounded.Shield else Icons.Outlined.Shield
+    AppTab.SMS -> if (selected) Icons.Rounded.MarkEmailUnread else Icons.Outlined.MarkEmailUnread
+    AppTab.SPY -> if (selected) Icons.Rounded.Visibility else Icons.Outlined.Visibility
+    AppTab.APPS -> if (selected) Icons.Rounded.Apps else Icons.Outlined.Apps
+    AppTab.RULES -> if (selected) Icons.Rounded.Rule else Icons.Outlined.Rule
+}
