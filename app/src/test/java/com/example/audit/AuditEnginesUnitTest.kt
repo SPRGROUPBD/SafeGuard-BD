@@ -184,6 +184,77 @@ class AuditEnginesUnitTest {
     }
 
     @Test
+    fun `apk analyzer classifies permissions and builds readable manifest xml`() {
+        val sms = ApkSecurityAnalyzer.classifyPermission("android.permission.READ_SMS", 1, isGranted = true)
+        assertTrue(sms.isHighRisk)
+        assertTrue(sms.isDangerous)
+        assertEquals("SMS & Messaging", sms.category)
+        assertEquals(true, sms.isGranted)
+
+        val internet = ApkSecurityAnalyzer.classifyPermission("android.permission.INTERNET", 0, isGranted = true)
+        assertFalse(internet.isHighRisk)
+        assertFalse(internet.isDangerous)
+        assertEquals("Network", internet.category)
+
+        val inspection = ApkSecurityAnalyzer.ApkManifestInspection(
+            sourceLabel = "com.test.demo",
+            isInstalledApp = true,
+            packageName = "com.test.demo",
+            appLabel = "Demo App",
+            versionName = "2.1.0",
+            versionCode = 21L,
+            minSdk = 24,
+            targetSdk = 35,
+            isDebuggable = true,
+            allowsBackup = false,
+            usesCleartextTraffic = true,
+            isTestOnly = false,
+            extractNativeLibs = false,
+            installerName = "Unknown / Sideloaded",
+            isSideloaded = true,
+            apkSizeBytes = 2_500_000L,
+            signingSubject = "CN=Android Debug",
+            isDebugSigned = true,
+            hasNetworkSecurityConfig = false,
+            permissions = listOf(sms, internet),
+            exportedComponents = listOf(
+                ApkSecurityAnalyzer.ExportedComponentDetail(
+                    name = "com.test.demo.MainActivity",
+                    shortName = "MainActivity",
+                    type = ApkSecurityAnalyzer.ComponentType.ACTIVITY,
+                    exported = true,
+                    permission = null,
+                    isGuarded = false,
+                    isLauncher = true,
+                ),
+                ApkSecurityAnalyzer.ExportedComponentDetail(
+                    name = "com.test.demo.DebugExportedActivity",
+                    shortName = "DebugExportedActivity",
+                    type = ApkSecurityAnalyzer.ComponentType.ACTIVITY,
+                    exported = true,
+                    permission = null,
+                    isGuarded = false,
+                    isLauncher = false,
+                ),
+            ),
+            totalActivities = 2,
+            totalServices = 0,
+            totalReceivers = 0,
+            totalProviders = 0,
+            rawManifestXmlPreview = "",
+        )
+        assertEquals(1, inspection.exposedExportedCount)
+        assertEquals(2, inspection.exportedActivities.size)
+
+        val xml = ApkSecurityAnalyzer.buildReconstructedManifestXml(inspection)
+        assertTrue(xml.contains("""package="com.test.demo""""))
+        assertTrue(xml.contains("""android:debuggable="true""""))
+        assertTrue(xml.contains("""android:usesCleartextTraffic="true""""))
+        assertTrue(xml.contains("""<uses-permission android:name="android.permission.READ_SMS" />"""))
+        assertTrue(xml.contains("""<activity android:name="com.test.demo.DebugExportedActivity" android:exported="true" />"""))
+    }
+
+    @Test
     fun `website analyzer normalizes URLs and enforces authorization gate`() = runTest {
         assertEquals("https://example.com", WebsiteSecurityAnalyzer.normalizeTargetUrl("example.com"))
         assertNull(WebsiteSecurityAnalyzer.normalizeTargetUrl("not-a-host"))

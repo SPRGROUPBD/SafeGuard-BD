@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,12 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,6 +66,7 @@ fun AppScanScreen(
     onToggleAutoUninstallPrompt: (Boolean) -> Unit,
     onUninstallPackage: (String) -> Unit,
     onOpenAppInfo: (String) -> Unit,
+    onAuditManifest: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val sec = SafeGuardTheme.securityColors
@@ -263,7 +267,12 @@ fun AppScanScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             if (app.shouldRecommendUninstall) {
                                 Button(
                                     onClick = { onUninstallPackage(app.packageName) },
@@ -274,6 +283,16 @@ fun AppScanScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.action_uninstall))
                                 }
+                            }
+                            OutlinedButton(
+                                onClick = { onAuditManifest(app.packageName) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("apps_audit_manifest_${app.packageName}"),
+                            ) {
+                                Icon(Icons.Rounded.Security, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Audit APK")
                             }
                             OutlinedButton(
                                 onClick = { onOpenAppInfo(app.packageName) },

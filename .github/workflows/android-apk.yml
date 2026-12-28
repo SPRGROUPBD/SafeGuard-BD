@@ -53,9 +53,19 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
+      - name: Select Gradle command (wrapper or installed Gradle)
+        run: |
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+            echo "Using Gradle wrapper: ./gradlew"
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "gradlew or gradle-wrapper.jar not found; using installed Gradle $(gradle --version | head -n 3)"
+          fi
 
       - name: Ensure CI debug keystore exists
         run: |
@@ -72,10 +82,10 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        run: "$GRADLE_CMD" :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: "$GRADLE_CMD" :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

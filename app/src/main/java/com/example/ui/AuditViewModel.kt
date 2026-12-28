@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
+import com.example.audit.ApkSecurityAnalyzer
 import com.example.audit.AuditAnalysisOutput
 import com.example.audit.AuditScanType
 import com.example.audit.AuditScoring
@@ -63,6 +64,24 @@ class AuditViewModel(
     private val _sessionLlmApiKey = MutableStateFlow("")
     val sessionLlmApiKey: StateFlow<String> = _sessionLlmApiKey.asStateFlow()
 
+    // APK Analyzer & installed apps state
+    private val _installedApps = MutableStateFlow<List<ApkSecurityAnalyzer.InstalledAppSummary>>(emptyList())
+    val installedApps: StateFlow<List<ApkSecurityAnalyzer.InstalledAppSummary>> = _installedApps.asStateFlow()
+
+    private val _isLoadingInstalledApps = MutableStateFlow(false)
+    val isLoadingInstalledApps: StateFlow<Boolean> = _isLoadingInstalledApps.asStateFlow()
+
+    val installedAppSearch = MutableStateFlow("")
+
+    private val _includeSystemApps = MutableStateFlow(false)
+    val includeSystemApps: StateFlow<Boolean> = _includeSystemApps.asStateFlow()
+
+    private val _activeApkAnalysis = MutableStateFlow<ApkSecurityAnalyzer.ApkDetailedAnalysis?>(null)
+    val activeApkAnalysis: StateFlow<ApkSecurityAnalyzer.ApkDetailedAnalysis?> = _activeApkAnalysis.asStateFlow()
+
+    private val _activeApkSession = MutableStateFlow<ScanSessionEntity?>(null)
+    val activeApkSession: StateFlow<ScanSessionEntity?> = _activeApkSession.asStateFlow()
+
     // Form state
     val sourceFileName = MutableStateFlow("SampleController.kt")
     val sourceCodeInput = MutableStateFlow("")
@@ -113,18 +132,73 @@ class AuditViewModel(
         }
     }
 
+    fun loadInstalledApps(includeSystem: Boolean = _includeSystemApps.value) {
+        _includeSystemApps.value = includeSystem
+        viewModelScope.launch {
+            _isLoadingInstalledApps.value = true
+            try {
+                _installedApps.value = withContext(Dispatchers.IO) {
+                    container.apkSecurityAnalyzer.loadInstalledApps(includeSystemApps = includeSystem)
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Could not load installed apps: ${e.message}"
+            } finally {
+                _isLoadingInstalledApps.value = false
+            }
+        }
+    }
+
+    fun toggleIncludeSystemApps() {
+        loadInstalledApps(includeSystem = !_includeSystemApps.value)
+    }
+
+    fun closeApkAnalyzer() {
+        _activeApkAnalysis.value = null
+        _activeApkSession.value = null
+    }
+
+    fun openReportFromApkAnalyzer() {
+        val session = _activeApkSession.value ?: return
+        _activeApkAnalysis.value = null
+        openReport(session)
+    }
+
+    fun scanInstalledApp(packageName: String) {
+        viewModelScope.launch {
+            _isScanning.value = true
+            _scanProgress.value = "Inspecting $packageName…"
+            try {
+                val detailed = withContext(Dispatchers.IO) {
+                    container.apkSecurityAnalyzer.analyzeInstalledPackageDetailed(packageName) { step ->
+                        _scanProgress.value = step
+                    }
+                }
+                val savedScan = persistScanOnly(detailed.output)
+                _activeApkSession.value = savedScan
+                _activeApkAnalysis.value = detailed
+            } catch (e: Exception) {
+                _statusMessage.value = "Installed app audit failed: ${e.message}"
+            } finally {
+                _isScanning.value = false
+                _scanProgress.value = null
+            }
+        }
+    }
+
     fun scanApkUri(context: Context, uri: Uri) {
         val displayName = resolveDisplayName(context, uri) ?: "selected-app.apk"
         viewModelScope.launch {
             _isScanning.value = true
             _scanProgress.value = "Preparing APK analysis…"
             try {
-                val output = withContext(Dispatchers.IO) {
-                    container.apkSecurityAnalyzer.analyzeApkUri(uri, displayName) { step ->
+                val detailed = withContext(Dispatchers.IO) {
+                    container.apkSecurityAnalyzer.analyzeApkUriDetailed(uri, displayName) { step ->
                         _scanProgress.value = step
                     }
                 }
-                persistAndOpen(output)
+                val savedScan = persistScanOnly(detailed.output)
+                _activeApkSession.value = savedScan
+                _activeApkAnalysis.value = detailed
             } catch (e: Exception) {
                 _statusMessage.value = "APK scan failed: ${e.message}"
             } finally {
@@ -301,7 +375,7 @@ class AuditViewModel(
         }
     }
 
-    private suspend fun persistAndOpen(output: AuditAnalysisOutput) {
+    private suspend fun persistScanOnly(output: AuditAnalysisOutput): ScanSessionEntity {
         val previous = auditDao.getLatestScanForTarget(output.scanType.name, output.targetName)
         val prevFindings = previous?.let { auditDao.getFindingsForScan(it.id) }.orEmpty()
         val session = AuditScoring.buildSessionEntity(
@@ -314,9 +388,14 @@ class AuditViewModel(
         auditDao.insertFindings(findingEntities)
 
         val savedScan = auditDao.getScanById(scanId) ?: session.copy(id = scanId)
-        _selectedScan.value = savedScan
-        _selectedFindings.value = auditDao.getFindingsForScan(scanId)
         _statusMessage.value = "${AuditScanType.fromString(savedScan.scanType).labelEn} scan complete · Score ${savedScan.securityScore}/100."
+        return savedScan
+    }
+
+    private suspend fun persistAndOpen(output: AuditAnalysisOutput) {
+        val savedScan = persistScanOnly(output)
+        _selectedScan.value = savedScan
+        _selectedFindings.value = auditDao.getFindingsForScan(savedScan.id)
     }
 
     private fun resolveDisplayName(context: Context, uri: Uri): String? {

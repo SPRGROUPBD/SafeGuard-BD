@@ -79,6 +79,7 @@ import com.example.security.InstalledAppScanner
 import com.example.security.SpywareDetector
 import com.example.security.ThreatNotificationHelper
 import com.example.ui.AgentSettingsScreen
+import com.example.ui.ApkAnalyzerScreen
 import com.example.ui.AppScanScreen
 import com.example.ui.AppTab
 import com.example.ui.AuditHubScreen
@@ -170,6 +171,8 @@ private fun SafeGuardRoot(
     val recentAuditScans by auditViewModel.recentScans.collectAsStateWithLifecycle()
     val selectedReportScan by auditViewModel.selectedScan.collectAsStateWithLifecycle()
     val selectedReportFindings by auditViewModel.selectedFindings.collectAsStateWithLifecycle()
+    val activeApkAnalysis by auditViewModel.activeApkAnalysis.collectAsStateWithLifecycle()
+    val activeApkSession by auditViewModel.activeApkSession.collectAsStateWithLifecycle()
     val enrichingFindingId by auditViewModel.enrichingFindingId.collectAsStateWithLifecycle()
     val auditStatusMessage by auditViewModel.statusMessage.collectAsStateWithLifecycle()
     val sessionApiKey by auditViewModel.sessionLlmApiKey.collectAsStateWithLifecycle()
@@ -331,7 +334,7 @@ private fun SafeGuardRoot(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                if (secondaryScreen == SecondaryScreen.None && selectedReportScan == null) {
+                if (secondaryScreen == SecondaryScreen.None && selectedReportScan == null && activeApkAnalysis == null) {
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background,
@@ -394,7 +397,7 @@ private fun SafeGuardRoot(
                 }
             },
             bottomBar = {
-                if (!useRail && secondaryScreen == SecondaryScreen.None && selectedReportScan == null) {
+                if (!useRail && secondaryScreen == SecondaryScreen.None && selectedReportScan == null && activeApkAnalysis == null) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         AppTab.entries.forEach { tab ->
                             val selected = selectedTab == tab
@@ -416,7 +419,7 @@ private fun SafeGuardRoot(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                if (useRail && secondaryScreen == SecondaryScreen.None && selectedReportScan == null) {
+                if (useRail && secondaryScreen == SecondaryScreen.None && selectedReportScan == null && activeApkAnalysis == null) {
                     NavigationRail(
                         modifier = Modifier.fillMaxHeight(),
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -465,6 +468,7 @@ private fun SafeGuardRoot(
                             .fillMaxHeight()
 
                         val openScan = selectedReportScan
+                        val openApk = activeApkAnalysis
                         when {
                             openScan != null -> AuditReportScreen(
                                 scan = openScan,
@@ -478,6 +482,16 @@ private fun SafeGuardRoot(
                                 onExport = { uri, format ->
                                     auditViewModel.exportReport(context, uri, format)
                                 },
+                                modifier = bodyModifier,
+                            )
+                            openApk != null -> ApkAnalyzerScreen(
+                                analysis = openApk,
+                                savedSession = activeApkSession,
+                                isBn = isBn,
+                                onBack = auditViewModel::closeApkAnalyzer,
+                                onOpenFullReport = auditViewModel::openReportFromApkAnalyzer,
+                                onOpenAppInfo = openAppInfo,
+                                onUninstallPackage = openUninstall,
                                 modifier = bodyModifier,
                             )
                             secondaryScreen == SecondaryScreen.SecurityPrivacy -> SecurityPrivacyScreen(
@@ -626,6 +640,10 @@ private fun SafeGuardRoot(
                                     onToggleAutoUninstallPrompt = viewModel::toggleAutoUninstallPrompt,
                                     onUninstallPackage = openUninstall,
                                     onOpenAppInfo = openAppInfo,
+                                    onAuditManifest = { pkg ->
+                                        viewModel.selectTab(AppTab.AUDIT)
+                                        auditViewModel.scanInstalledApp(pkg)
+                                    },
                                     modifier = bodyModifier,
                                 )
                             }

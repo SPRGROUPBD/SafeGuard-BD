@@ -29,10 +29,12 @@ import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audit.ApkSecurityAnalyzer
 import com.example.audit.AuditScanType
 import com.example.audit.SourceCodeAnalyzer
 import com.example.audit.SourceLanguage
@@ -81,8 +85,27 @@ fun AuditHubScreen(
     val websiteAuth by auditViewModel.websiteAuthorized.collectAsStateWithLifecycle()
     val firebaseFile by auditViewModel.firebaseFileName.collectAsStateWithLifecycle()
     val firebaseText by auditViewModel.firebaseRulesInput.collectAsStateWithLifecycle()
+    val installedApps by auditViewModel.installedApps.collectAsStateWithLifecycle()
+    val isLoadingInstalledApps by auditViewModel.isLoadingInstalledApps.collectAsStateWithLifecycle()
+    val installedAppSearch by auditViewModel.installedAppSearch.collectAsStateWithLifecycle()
+    val includeSystemApps by auditViewModel.includeSystemApps.collectAsStateWithLifecycle()
 
     var activeTool by remember { mutableStateOf(AuditScanType.APK_FILE) }
+
+    LaunchedEffect(activeTool) {
+        if (activeTool == AuditScanType.APK_FILE && installedApps.isEmpty() && !isLoadingInstalledApps) {
+            auditViewModel.loadInstalledApps()
+        }
+    }
+
+    val filteredInstalledApps = remember(installedApps, installedAppSearch) {
+        val query = installedAppSearch.trim()
+        if (query.isEmpty()) installedApps
+        else installedApps.filter {
+            it.appLabel.contains(query, ignoreCase = true) ||
+                it.packageName.contains(query, ignoreCase = true)
+        }
+    }
 
     val apkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -192,14 +215,14 @@ fun AuditHubScreen(
                     when (activeTool) {
                         AuditScanType.APK_FILE -> {
                             Text(
-                                text = if (isBn) "অ্যান্ড্রয়েড APK ফাইল অ্যানালাইজার" else "Android APK File Analyzer",
+                                text = if (isBn) "অ্যান্ড্রয়েড APK ও ইনস্টলড অ্যাপ অ্যানালাইজার" else "Android APK & Installed App Analyzer",
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
                                 text = if (isBn) {
-                                    "ম্যানিফেস্ট, পারমিশন, exported কম্পোনেন্ট, signing সার্টিফিকেট, debuggable/backup ফ্ল্যাগ, সিক্রেট কী ও HTTP URL পরীক্ষা করে। স্ক্যান শেষে টেম্প ফাইল মুছে ফেলা হয়।"
+                                    "AndroidManifest.xml, পারমিশন, এক্সপোর্টেড অ্যাক্টিভিটি, সাইনিং সার্টিফিকেট, debuggable/backup ফ্ল্যাগ ও সিক্রেট কী পরীক্ষা করে। .apk ফাইল অথবা নিচের আগে ইনস্টল করা অ্যাপ বেছে নিন।"
                                 } else {
-                                    "Inspects AndroidManifest.xml, permissions, exported components, signing certs, debuggable/backup flags, hardcoded secrets, and cleartext HTTP URLs. Temp copies are wiped immediately after scan."
+                                    "Inspects AndroidManifest.xml, permissions, exported activities, signing certs, debuggable/backup flags, and hardcoded secrets. Pick an .apk file or audit any already-installed app below."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -222,7 +245,7 @@ fun AuditHubScreen(
                             ) {
                                 Icon(Icons.Rounded.FileOpen, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isBn) "APK ফাইল নির্বাচন ও স্ক্যান করুন" else "Select & Scan .APK File")
+                                Text(if (isBn) ".APK ফাইল নির্বাচন ও স্ক্যান করুন" else "Select & Audit .APK File")
                             }
                         }
 
@@ -433,6 +456,111 @@ fun AuditHubScreen(
             }
         }
 
+        // Previously Installed Apps ready to audit when APK Analyzer tab is selected
+        if (activeTool == AuditScanType.APK_FILE) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (isBn) {
+                                "আগে ইনস্টল করা অ্যাপসমূহ (${filteredInstalledApps.size})"
+                            } else {
+                                "Installed Apps to Audit (${filteredInstalledApps.size})"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(
+                                selected = includeSystemApps,
+                                onClick = auditViewModel::toggleIncludeSystemApps,
+                                label = { Text(if (isBn) "সিস্টেম" else "System", maxLines = 1) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("audit_include_system_chip"),
+                            )
+                            IconButton(
+                                onClick = { auditViewModel.loadInstalledApps() },
+                                enabled = !isLoadingInstalledApps,
+                                modifier = Modifier.testTag("refresh_installed_apps_audit_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = if (isBn) "অ্যাপ তালিকা রিফ্রেশ" else "Refresh installed apps",
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = installedAppSearch,
+                        onValueChange = { auditViewModel.installedAppSearch.value = it },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        placeholder = {
+                            Text(if (isBn) "অ্যাপের নাম বা প্যাকেজ খুঁজুন…" else "Search app name or package…")
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audit_installed_apps_search"),
+                    )
+                }
+            }
+
+            if (isLoadingInstalledApps) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = if (isBn) "ইনস্টলড অ্যাপ লোড হচ্ছে…" else "Loading installed apps…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else if (filteredInstalledApps.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Text(
+                            text = if (isBn) {
+                                "কোনো ইনস্টল করা অ্যাপ মেলেনি। সার্চ ক্লিয়ার করুন বা System চালু করুন।"
+                            } else {
+                                "No installed apps matched. Clear your search or toggle System apps."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+            } else {
+                items(filteredInstalledApps, key = { "installed_${it.packageName}" }) { app ->
+                    InstalledAppAuditCard(
+                        app = app,
+                        isBn = isBn,
+                        isScanning = isScanning,
+                        onAuditClick = { auditViewModel.scanInstalledApp(app.packageName) },
+                    )
+                }
+            }
+        }
+
         // Scan History
         item {
             Text(
@@ -484,11 +612,90 @@ fun AuditHubScreen(
                             }
                             AuditScanType.APK_FILE -> {
                                 activeTool = AuditScanType.APK_FILE
+                                if (scan.targetName.contains('.') && !scan.targetName.endsWith(".apk", ignoreCase = true)) {
+                                    auditViewModel.scanInstalledApp(scan.targetName)
+                                }
                             }
                         }
                     },
                     onDelete = { auditViewModel.deleteScan(scan.id) },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledAppAuditCard(
+    app: ApkSecurityAnalyzer.InstalledAppSummary,
+    isBn: Boolean,
+    isScanning: Boolean,
+    onAuditClick: () -> Unit,
+) {
+    val sec = SafeGuardTheme.securityColors
+    val accent = when {
+        app.isDebuggable || app.highRiskPermissionCount >= 3 -> sec.malicious
+        app.isSideloaded || app.highRiskPermissionCount > 0 -> sec.suspicious
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("installed_app_audit_card_${app.packageName}"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, accent.copy(alpha = if (app.isSideloaded || app.isDebuggable) 0.5f else 0.9f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = app.appLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${app.packageName} · v${app.versionName}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = buildString {
+                        append(if (app.isSideloaded) "Sideloaded" else if (app.isSystemApp) "System" else "Store")
+                        append(" · SDK ${app.targetSdk}")
+                        append(" · ${app.exportedActivityCount} exp. act")
+                        if (app.highRiskPermissionCount > 0) append(" · ${app.highRiskPermissionCount} risk perm")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (app.isSideloaded) sec.suspicious else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Button(
+                onClick = onAuditClick,
+                enabled = !isScanning,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("audit_installed_btn_${app.packageName}"),
+            ) {
+                Icon(Icons.Rounded.Security, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (isBn) "অডিট" else "Audit", maxLines = 1)
             }
         }
     }
